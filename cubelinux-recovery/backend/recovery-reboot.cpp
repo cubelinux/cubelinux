@@ -220,8 +220,10 @@ RecoveryEntry recoveryEntry(bool checkContents)
 
     const auto entries = run({QStringLiteral("/usr/sbin/efibootmgr"), QStringLiteral("-v")});
     static const QRegularExpression entryPattern(QStringLiteral("^Boot([0-9A-Fa-f]{4})\\*?\\s+cubelinux recovery\\s"));
-    const auto signedLoader = QStringLiteral("file(\\efi\\cubelinux-recovery\\shimx64.efi)");
-    const auto legacyLoader = QStringLiteral("file(\\efi\\cubelinux-recovery\\recovery.efi)");
+    // efibootmgr versions differ: some render the loader as File(...), while
+    // others include only the raw path after the GPT device path.
+    const auto signedLoader = QStringLiteral("\\efi\\cubelinux-recovery\\shimx64.efi");
+    const auto legacyLoader = QStringLiteral("\\efi\\cubelinux-recovery\\recovery.efi");
     QStringList matches;
     for (const auto &line : lines(entries)) {
         const auto match = entryPattern.match(line);

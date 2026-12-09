@@ -174,7 +174,8 @@ mapfile -t recovery_entries < <(printf '%s\n' "$before" | /usr/bin/awk \
     -v id="${efi_id,,}" 'tolower($0) ~ id && /cubelinux recovery/ { print substr($1,5,4) }')
 (( ${#recovery_entries[@]} <= 1 )) || fail 'multiple recovery firmware entries are present'
 
-expected_loader='file(\efi\cubelinux-recovery\shimx64.efi)'
+# Match both File(...) and raw efibootmgr path renderings.
+expected_loader='\efi\cubelinux-recovery\shimx64.efi'
 existing=${recovery_entries[0]:-}
 if [[ -n "$existing" ]]; then
     existing_line=$(printf '%s\n' "$before" | /usr/bin/awk -v boot="Boot$existing" 'substr($1,1,8) == boot { print }')
