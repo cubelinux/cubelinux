@@ -9,7 +9,6 @@ on:
     paths:
       - 'cubelinux-image/**'
       - 'cubelinux-updater/**'
-      - 'cubelinux-recovery/**'
       - 'cubelinux-vshell/**'
       - '.github/workflows/image-and-release.yml'
   workflow_dispatch:

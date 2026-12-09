@@ -84,9 +84,5 @@ id = "updater"
 path = "cubelinux-updater"
 
 [[components]]
-id = "recovery"
-path = "cubelinux-recovery"
-
-[[components]]
 id = "vshell"
 path = "cubelinux-vshell"
