@@ -618,7 +618,8 @@ QStringList sharedPaths()
     for (const QJsonValue &value : array) {
         const auto object = value.toObject(); const QString path = object.value(QStringLiteral("path")).toString();
         if (path.isEmpty() || !QDir::isAbsolutePath(path)) fail(QObject::tr("Shared-folder settings contain an invalid entry."));
-        paths << QFileInfo(path).canonicalFilePath().isEmpty() ? QDir::cleanPath(path) : QFileInfo(path).canonicalFilePath();
+        const QString canonicalPath = QFileInfo(path).canonicalFilePath();
+        paths << (canonicalPath.isEmpty() ? QDir::cleanPath(path) : canonicalPath);
     }
     paths.removeDuplicates(); std::sort(paths.begin(), paths.end(), [](const QString &a, const QString &b) { return a.toCaseFolded() < b.toCaseFolded(); });
     return paths;

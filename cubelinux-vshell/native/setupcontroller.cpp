@@ -75,6 +75,8 @@ private:
 class ConnectivityWorker final : public QThread
 {
     Q_OBJECT
+public:
+    explicit ConnectivityWorker(QObject *parent = nullptr) : QThread(parent) {}
 signals:
     void succeeded();
     void failed(const QString &message);
