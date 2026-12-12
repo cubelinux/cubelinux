@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -41,29 +42,36 @@ bool makeDesktopFile(const QString &path, QFile::Permissions permissions = QFile
 
 int main(int argc, char **argv)
 {
-    QTemporaryDir temporary(QStringLiteral("/var/lib/cubelinux-kio-policy-XXXXXX"));
-    if (!temporary.isValid()) {
+    qputenv("XDG_DATA_DIRS", QByteArrayLiteral("/usr/local/share:/usr/share"));
+    const QString applicationsBase = QStringLiteral("/usr/local/share/applications");
+    if (!QDir().mkpath(applicationsBase)) {
+        QTextStream(stderr) << "FAIL: could not create the system applications directory" << Qt::endl;
+        return 1;
+    }
+
+    QTemporaryDir temporary(QDir(applicationsBase).filePath(QStringLiteral("cubelinux-kio-policy-XXXXXX")));
+    QTemporaryDir outsideTemporary(QStringLiteral("/var/lib/cubelinux-kio-policy-outside-XXXXXX"));
+    if (!temporary.isValid() || !outsideTemporary.isValid()) {
         QTextStream(stderr) << "FAIL: could not create a protected test directory" << Qt::endl;
         return 1;
     }
 
     const QString root = temporary.path();
-    const QString dataHome = QDir(root).filePath(QStringLiteral("user-data"));
-    const QString dataDirs = QDir(root).filePath(QStringLiteral("system-data"));
-    const QString applications = QDir(dataDirs).filePath(QStringLiteral("applications"));
-    const QString outside = QDir(root).filePath(QStringLiteral("outside"));
-    if (!QDir().mkpath(applications) || !QDir().mkpath(dataHome) || !QDir().mkpath(outside)) {
-        QTextStream(stderr) << "FAIL: could not create test fixture directories" << Qt::endl;
-        return 1;
-    }
-
-    qputenv("XDG_DATA_HOME", dataHome.toUtf8());
-    qputenv("XDG_DATA_DIRS", dataDirs.toUtf8());
+    const QString applications = root;
+    const QString outside = outsideTemporary.path();
     QCoreApplication application(argc, argv);
 
     const QString trusted = QDir(applications).filePath(QStringLiteral("trusted.desktop"));
     expect(makeDesktopFile(trusted), QStringLiteral("root-owned, read-only-to-others system entry is trusted"));
-    expect(KIO::detail::isTrustedSystemApplicationEntry(trusted), QStringLiteral("trusted system entry is accepted"));
+    const bool trustedEntryAccepted = KIO::detail::isTrustedSystemApplicationEntry(trusted);
+    if (!trustedEntryAccepted) {
+        QTextStream stream(stderr);
+        stream << "ApplicationsLocation paths:" << Qt::endl;
+        for (const QString &location : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
+            stream << "  " << QFileInfo(location).canonicalFilePath() << Qt::endl;
+        }
+    }
+    expect(trustedEntryAccepted, QStringLiteral("trusted system entry is accepted"));
 
     const QString outsideEntry = QDir(outside).filePath(QStringLiteral("outside.desktop"));
     expect(makeDesktopFile(outsideEntry), QStringLiteral("outside fixture is created"));
