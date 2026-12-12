@@ -41,8 +41,7 @@ bool makeDesktopFile(const QString &path, QFile::Permissions permissions = QFile
 
 int main(int argc, char **argv)
 {
-    QDir(QDir::homePath()).mkpath(QStringLiteral(".cache"));
-    QTemporaryDir temporary(QDir(QDir::homePath()).filePath(QStringLiteral(".cache/cubelinux-kio-policy-XXXXXX")));
+    QTemporaryDir temporary(QStringLiteral("/var/lib/cubelinux-kio-policy-XXXXXX"));
     if (!temporary.isValid()) {
         QTextStream(stderr) << "FAIL: could not create a protected test directory" << Qt::endl;
         return 1;
