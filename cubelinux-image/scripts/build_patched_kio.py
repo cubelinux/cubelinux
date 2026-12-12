@@ -117,12 +117,80 @@ def add_patch_to_spec(spec_path: Path, patch_name: str, release: str) -> None:
     spec_path.write_text(spec, encoding="utf-8")
 
 
+def verify_patched_sources(source_dir: Path) -> None:
+    required_patterns = {
+        "src/gui/applicationlauncherjob.cpp": {
+            "trusted system entries bypass only the desktop-file authorization": (
+                r"const bool trustedSystemEntry\s*=\s*"
+                r"KIO::detail::isTrustedSystemApplicationEntry\(d->m_serviceEntryPath\);"
+                r"\s*if\s*\(\s*!KAuthorized::authorize\(QStringLiteral\(\"run_desktop_files\"\)\)"
+                r"\s*&&\s*!trustedSystemEntry\s*\)"
+            ),
+            "trusted system entries still pass the authorization check": (
+                r"if\s*\(\s*!d->m_serviceEntryPath\.isEmpty\(\)"
+                r"\s*&&\s*!trustedSystemEntry"
+                r"\s*&&\s*!KDesktopFile::isAuthorizedDesktopFile\(d->m_serviceEntryPath\)\s*\)"
+            ),
+        },
+        "src/gui/kprocessrunner.cpp": {
+            "process launch requires an authorized or trusted desktop entry": (
+                r"if\s*\(\s*service\s*&&\s*!serviceEntryPath\.isEmpty\(\)"
+                r"\s*&&\s*!KIO::detail::isTrustedSystemApplicationEntry\(serviceEntryPath\)"
+                r"\s*&&\s*!KDesktopFile::isAuthorizedDesktopFile\(serviceEntryPath\)\s*\)"
+            ),
+        },
+        "src/gui/openurljob.cpp": {
+            "executable files are denied when run_executables is unauthorized": (
+                r"if\s*\(\s*KIO::OpenUrlJob::isExecutableFile\(m_url,\s*m_mimeTypeName\)"
+                r"\s*&&\s*!KAuthorized::authorize\(QStringLiteral\(\"run_executables\"\)\)"
+                r"\s*\)\s*\{\s*emitAccessDenied\(\);\s*return;"
+            ),
+        },
+    }
+    for relative_path, contracts in required_patterns.items():
+        source_path = source_dir / relative_path
+        if not source_path.is_file():
+            raise RuntimeError(f"patched KF6 KIO source is missing: {relative_path}")
+        source = source_path.read_text(encoding="utf-8")
+        missing = [
+            description
+            for description, pattern in contracts.items()
+            if re.search(pattern, source, flags=re.DOTALL) is None
+        ]
+        if missing:
+            raise RuntimeError(
+                f"KF6 KIO launch-policy guard changed in {relative_path}; "
+                "failed source contract: "
+                + "; ".join(missing)
+            )
+
+
+def run_policy_regression_test(test_source_dir: Path, source_dir: Path) -> None:
+    test_build_dir = Path("/tmp/cubelinux-kio-policy-test-build")
+    if test_build_dir.exists():
+        shutil.rmtree(test_build_dir)
+    run(
+        "cmake",
+        "-S",
+        str(test_source_dir),
+        "-B",
+        str(test_build_dir),
+        f"-DKIO_SOURCE_DIR={source_dir}",
+        "-DCMAKE_BUILD_TYPE=Release",
+    )
+    run("cmake", "--build", str(test_build_dir), "--parallel")
+    run(str(test_build_dir / "kio-kiosk-policy-test"))
+
+
 def main() -> None:
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: build_patched_kio.py PATCH_FILE OUTPUT_DIR")
+    if len(sys.argv) != 4:
+        raise SystemExit(
+            "usage: build_patched_kio.py PATCH_FILE TEST_SOURCE_DIR OUTPUT_DIR"
+        )
 
     patch_file = Path(sys.argv[1]).resolve(strict=True)
-    output_dir = Path(sys.argv[2]).resolve()
+    test_source_dir = Path(sys.argv[2]).resolve(strict=True)
+    output_dir = Path(sys.argv[3]).resolve()
     installed_packages = kio_package_names()
     if not installed_packages:
         raise RuntimeError("the image package stage has no installed KF6 KIO RPMs")
@@ -167,6 +235,9 @@ def main() -> None:
         "dnf5-plugins",
         "dnf5-command(download)",
         "rpm-build",
+        "cmake",
+        "gcc-c++",
+        "qt6-qtbase-devel",
     )
     run("dnf5", "download", "--srpm", "--destdir", str(srpm_dir), "kf6-kio")
     matching_srpms = []
@@ -218,6 +289,23 @@ def main() -> None:
         patch_name,
         installed_release,
     )
+
+    run(
+        "rpmbuild",
+        "-bp",
+        "--define",
+        f"_topdir {top_dir}",
+        str(spec_files[0]),
+    )
+    helper_headers = list((top_dir / "BUILD").rglob("kioskdesktopfile_p.h"))
+    if len(helper_headers) != 1:
+        raise RuntimeError(
+            "expected one patched kioskdesktopfile_p.h after KF6 KIO %prep; "
+            f"found {len(helper_headers)}"
+        )
+    source_dir = helper_headers[0].parents[2]
+    verify_patched_sources(source_dir)
+    run_policy_regression_test(test_source_dir, source_dir)
 
     run(
         "rpmbuild",

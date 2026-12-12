@@ -147,6 +147,24 @@ checks
 staged component files against the build inputs. The image is never started,
 so its desktop services do not run during verification.
 
+For the KF6 KIO kiosk patch, the image build downloads the source RPM matching
+the KIO package installed in its build stage. Before producing patched RPMs,
+it prepares that source, checks that the launcher guards are still present,
+compiles the policy helper against the prepared source, and runs regression
+cases for trusted system launchers, user-owned files, writable files and
+directories, paths outside application directories, invalid extensions, and
+symlinks. A failed check or KIO RPM build fails the image build, so final image
+tags are not published.
+
+Pull requests run an uncached full image build without publishing. A weekly
+uncached build also checks the current Fedora package set and does not publish
+an image. Push and manual runs publish only after the KIO checks, RPM build,
+and completed-filesystem verification pass. To require this gate before
+merging, configure the image workflow check as required in the repository's
+branch protection or ruleset settings. These checks cover the patch's source
+contract, helper behavior, compilation, and image contents; they do not
+replace booting and testing the desktop on real or virtual hardware.
+
 To inspect a locally built image, first run image preparation and build it with
 Docker, then run:
 

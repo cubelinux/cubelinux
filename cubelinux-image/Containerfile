@@ -41,10 +41,13 @@ FROM packages AS kio-build
 
 COPY cubelinux-image/patches/kf6-kio-kiosk-launch-policy.patch /tmp/kf6-kio-kiosk-launch-policy.patch
 COPY cubelinux-image/scripts/build_patched_kio.py /tmp/build_patched_kio.py
+COPY cubelinux-image/tests/kio-kiosk-policy/ /tmp/kio-kiosk-policy-tests/
 RUN python3 /tmp/build_patched_kio.py \
         /tmp/kf6-kio-kiosk-launch-policy.patch \
+        /tmp/kio-kiosk-policy-tests \
         /tmp/patched-kio-rpms && \
-    rm -f /tmp/build_patched_kio.py /tmp/kf6-kio-kiosk-launch-policy.patch
+    rm -f /tmp/build_patched_kio.py /tmp/kf6-kio-kiosk-launch-policy.patch && \
+    rm -rf /tmp/kio-kiosk-policy-tests
 
 FROM packages AS final
 
