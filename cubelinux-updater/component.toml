@@ -1,16 +1,11 @@
 id = "updater"
-packages = ["python3-kf6-kstatusnotifieritem"]
+packages = ["kf6-kstatusnotifieritem"]
 services = []
 
 [[files]]
-source = "src/cubelinux_updater"
-destination = "/usr/lib/cubelinux-updater/cubelinux_updater"
+source = "qml"
+destination = "/usr/lib/cubelinux-updater/qml"
 mode = "0644"
-
-[[files]]
-source = "bin/cubelinux-updater"
-destination = "/usr/bin/cubelinux-updater"
-mode = "0755"
 
 [[files]]
 source = "bin/cubelinux-updater-helper"

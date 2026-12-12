@@ -1,0 +1,15 @@
+**
+!cubelinux-image/
+!cubelinux-image/**
+!cubelinux-updater/
+!cubelinux-updater/CMakeLists.txt
+!cubelinux-updater/native/
+!cubelinux-updater/native/**
+!cubelinux-updater/qml/
+!cubelinux-updater/qml/**
+!cubelinux-vshell/
+!cubelinux-vshell/CMakeLists.txt
+!cubelinux-vshell/native/
+!cubelinux-vshell/native/**
+!cubelinux-vshell/qml/
+!cubelinux-vshell/qml/**

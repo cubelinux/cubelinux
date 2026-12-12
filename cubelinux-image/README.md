@@ -54,8 +54,8 @@ cubelinux/
 |   |-- tests/                         # Image-builder unit tests
 |   |-- Containerfile
 |   `-- README.md
-|-- cubelinux-updater/                 # Updater source and component.toml
-`-- cubelinux-vshell/                  # VShell source and component.toml
+|-- cubelinux-updater/                 # C++ updater, QML, and component.toml
+`-- cubelinux-vshell/                  # C++ Virtual Shell, QML, and component.toml
 ```
 
 ### What belongs where
@@ -79,6 +79,9 @@ cubelinux/
   Keep each app's code and local assets in its own top-level folder.
 - **`cubelinux-image/Containerfile`** contains shared image build operations.
   Declare component files and runtime packages in the component manifest.
+  It compiles the updater and Virtual Shell with CMake in an intermediate
+  Fedora stage, then copies only their binaries into the final image. Compiler
+  and Qt/KDE development packages stay out of the installed system.
   It also builds the installed KF6 KIO subpackages from the matching Fedora
   source RPM with the cubelinux kiosk
   launch policy patch in an intermediate stage, then installs those patched
@@ -98,6 +101,12 @@ cubelinux/
   and executable scripts through KIO's file-opening path.
 - **`cubelinux-image/bootc/` and `cubelinux-image/config/`** hold settings
   shared by the base system and desktop, not files owned by one app.
+
+The updater and Virtual Shell desktop applications and backends are native
+C++/Qt. Their existing QML screens remain application assets under each app's
+`qml/` directory. Python scripts under `cubelinux-image/scripts/` are image
+assembly and verification tools; they are not installed as application
+runtimes.
 
 Component manifests currently support files under `/usr` or `/etc`, package
 names, and systemd unit names. Sources must be relative to the component folder.

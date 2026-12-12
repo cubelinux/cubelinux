@@ -43,7 +43,6 @@ base = [
   "plymouth",
   "plymouth-system-theme",
   "polkit",
-  "python3-pyside6",
   "qt6-qtdeclarative",
   "sddm",
   "sddm-breeze",

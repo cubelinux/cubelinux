@@ -1,6 +1,5 @@
 id = "vshell"
 packages = [
-  "jq",
   "konsole",
   "lxc",
   "lxc-templates",
@@ -13,29 +12,14 @@ packages = [
 services = ["usr-local-share-applications-cubelinux.mount"]
 
 [[files]]
-source = "src/cubelinux_vshell"
-destination = "/usr/lib/cubelinux-vshell/cubelinux_vshell"
+source = "qml"
+destination = "/usr/lib/cubelinux-vshell/qml"
 mode = "0644"
 
 [[downloads]]
 url = "https://pub-eb590fbfc3074776ad4199c13b93d722.r2.dev/png/icon-512.png"
-destination = "/usr/lib/cubelinux-vshell/cubelinux_vshell/qml/cubelinux-icon.png"
+destination = "/usr/lib/cubelinux-vshell/qml/cubelinux-icon.png"
 mode = "0644"
-
-[[files]]
-source = "bin/cubelinux-vshell"
-destination = "/usr/bin/cubelinux-vshell"
-mode = "0755"
-
-[[files]]
-source = "bin/cubelinux-vshell-host-setup"
-destination = "/usr/libexec/cubelinux-vshell-host-setup"
-mode = "0755"
-
-[[files]]
-source = "bin/cubelinux-vshell-launcher-sync"
-destination = "/usr/libexec/cubelinux-vshell-launcher-sync"
-mode = "0755"
 
 [[files]]
 source = "data/usr-local-share-applications-cubelinux.mount"

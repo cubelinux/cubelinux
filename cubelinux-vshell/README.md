@@ -3,19 +3,13 @@
 `cubelinux-vshell` is the command and application ID for Linux Subsystem and its
 persistent Fedora® LXC environment on the cubelinux Fedora bootc desktop host.
 
-## Python and KDE stack
+## Qt and KDE stack
 
-Linux Subsystem is a cubelinux application integrated with KDE Plasma. The
-application is written in Python with **PySide6**, Qt 6 Quick/QML, and KDE
-Kirigami. PySide6 is Qt's official Python binding, and KDE documents it as a
-supported way to build Kirigami applications. KDE also maintains Python
-bindings for selected KDE Frameworks; bindings are not available for every
-Framework and must match the target system's Qt version.
-
-Use PySide6 for Qt APIs and Kirigami/QML for the interface. When application
-logic needs a KDE Framework API, prefer its KDE-supported Python binding if
-one exists and is packaged for the target system. Do not assume all Framework
-APIs have Python bindings.
+Linux Subsystem's setup application, controller, LXC backend, and privileged
+helpers are written in C++ with Qt 6. Its existing Qt Quick/QML screens use
+KDE Kirigami and the KDE Qt Quick Controls style. The same C++ executable
+provides the desktop app, command-line operations, host setup helper, and
+validated launcher-sync helper.
 
 ## Design direction
 
@@ -172,47 +166,41 @@ you are ready. Creating a new environment pulls the current `main` Runtime image
 from GHCR, so setup after destroying the environment requires an internet
 connection.
 Open **About Linux Subsystem** from the right-side application menu to see the
-app version, project links, Qt build and runtime versions, PySide6, KDE
-Frameworks/Kirigami, Plasma, Python, distribution, kernel, and architecture
-versions.
+app version, project links, Qt, KDE Frameworks/Kirigami, Plasma, distribution,
+kernel, and architecture versions.
 
-## Development
+## Native build and preview
 
-The intended development environment is the cubelinux KDE image, which
-provides PySide6, Kirigami, and the KDE Qt Quick Controls style. Launch VShell
-from a development environment with those dependencies installed:
-
-```sh
-PYTHONPATH=src python3 -m cubelinux_vshell
-```
-
-To preview setup and environment management pages without initializing the
-Runtime, install the project into your active Python environment once from this
-directory:
+The image build compiles the application in an intermediate Fedora build stage
+with CMake, Qt 6, and the required compiler packages. Those development
+packages are not installed in the final image. For a Fedora development system
+with Qt 6 and KDE Kirigami runtime/development dependencies installed:
 
 ```sh
-python -m pip install -e .
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
 ```
 
-Then run the same command from any working directory on Windows, Linux, or
-macOS:
+Open the UI-only preview with:
 
 ```sh
-cubelinux-vshell-preview
+./build/cubelinux-vshell --preview
 ```
 
-The preview uses an in-memory controller. It does not call LXC, check network
-connectivity, or change system settings. It requires PySide6, Qt Quick, and Qt
-Quick Controls. When KDE Kirigami is installed, it loads the actual setup,
-overview, and settings pages. Otherwise it opens Qt Quick Controls previews of
-those screens.
+The preview uses an in-memory C++ controller and does not call LXC, check
+network connectivity, or change system settings. It loads the shared Kirigami
+setup, overview, and settings screens used by the desktop app, so the preview
+requires KDE Kirigami to be installed.
 
-## Official development references
+`native/` contains the C++ application, controller, container backend, and
+privileged helpers. `qml/` contains the production screens and the shared-screen
+preview entry point.
+`bin/cubelinux-vshell-useradd-hook` is a small shell entry point to the native
+host-setup helper; the image builder's Python scripts are separate build-time
+tools and are not part of the app runtime.
 
-- [KDE Python application with Kirigami](https://develop.kde.org/docs/getting-started/python/python-app/)
-- [KDE Python bindings for selected Frameworks](https://develop.kde.org/docs/getting-started/python/python-bindings/)
-- [KDE Human Interface Guidelines](https://develop.kde.org/hig/)
-- [Qt for Python / PySide6](https://doc.qt.io/qtforpython-6.11/index.html)
+See the [KDE Human Interface Guidelines](https://develop.kde.org/hig/) for
+interface guidance.
 
 ## License
 

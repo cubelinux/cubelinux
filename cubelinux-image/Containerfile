@@ -14,10 +14,33 @@ RUN dnf -y install \
         ${PACKAGES} && \
     dnf clean all
 
+FROM packages AS app-build
+
+RUN dnf -y install \
+        cmake \
+        extra-cmake-modules \
+        gcc-c++ \
+        kf6-kstatusnotifieritem-devel \
+        qt6-qtbase-devel \
+        qt6-qtdeclarative-devel \
+        qt6-qtquickcontrols2-devel && \
+    dnf clean all
+
+COPY cubelinux-updater/ /tmp/cubelinux-updater/
+COPY cubelinux-vshell/ /tmp/cubelinux-vshell/
+RUN cmake -S /tmp/cubelinux-updater -B /tmp/updater-build \
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /tmp/updater-build --parallel && \
+    DESTDIR=/tmp/native-artifacts cmake --install /tmp/updater-build && \
+    cmake -S /tmp/cubelinux-vshell -B /tmp/vshell-build \
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /tmp/vshell-build --parallel && \
+    DESTDIR=/tmp/native-artifacts cmake --install /tmp/vshell-build
+
 FROM packages AS kio-build
 
-COPY patches/kf6-kio-kiosk-launch-policy.patch /tmp/kf6-kio-kiosk-launch-policy.patch
-COPY scripts/build_patched_kio.py /tmp/build_patched_kio.py
+COPY cubelinux-image/patches/kf6-kio-kiosk-launch-policy.patch /tmp/kf6-kio-kiosk-launch-policy.patch
+COPY cubelinux-image/scripts/build_patched_kio.py /tmp/build_patched_kio.py
 RUN python3 /tmp/build_patched_kio.py \
         /tmp/kf6-kio-kiosk-launch-policy.patch \
         /tmp/patched-kio-rpms && \
@@ -29,8 +52,8 @@ COPY --from=kio-build /tmp/patched-kio-rpms/ /tmp/patched-kio-rpms/
 RUN rpm -Uvh /tmp/patched-kio-rpms/*.rpm && \
     rm -rf /tmp/patched-kio-rpms
 
-COPY .image-build/distro.json /tmp/distro.json
-COPY scripts/configure_distro.py /tmp/configure_distro.py
+COPY cubelinux-image/.image-build/distro.json /tmp/distro.json
+COPY cubelinux-image/scripts/configure_distro.py /tmp/configure_distro.py
 RUN python3 /tmp/configure_distro.py /tmp/distro.json && \
     rm -f /tmp/configure_distro.py /tmp/distro.json
 
@@ -40,29 +63,30 @@ RUN set -eux; \
     env DRACUT_NO_XATTR=1 dracut -vf "/usr/lib/modules/${kver}/initramfs.img" "${kver}"; \
     bootc container lint
 
-COPY .image-build/rootfs/ /
+COPY cubelinux-image/.image-build/rootfs/ /
+COPY --from=app-build /tmp/native-artifacts/ /
 
 # Reserve a trusted KDE applications subdirectory backed by writable /var.
 RUN install -d -o root -g root -m 0755 /usr/local/share/applications/cubelinux
 
 # Add the cubelinux widget defaults to the Breeze theme package in the image.
-COPY config/plasma/plasmoidsetupscripts/ \
+COPY cubelinux-image/config/plasma/plasmoidsetupscripts/ \
     /usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/plasmoidsetupscripts/
-COPY config/plasma/kdeglobals /tmp/cubelinux-kdeglobals
-COPY scripts/configure_plasma.py /tmp/configure_plasma.py
+COPY cubelinux-image/config/plasma/kdeglobals /tmp/cubelinux-kdeglobals
+COPY cubelinux-image/scripts/configure_plasma.py /tmp/configure_plasma.py
 RUN python3 /tmp/configure_plasma.py && \
     rm -f /tmp/cubelinux-kdeglobals /tmp/configure_plasma.py
 
-COPY config/sddm-theme.conf /etc/sddm.conf.d/10-theme.conf
-COPY --chmod=0755 config/plasma/plasma-setup-hide-edit-mode \
+COPY cubelinux-image/config/sddm-theme.conf /etc/sddm.conf.d/10-theme.conf
+COPY --chmod=0755 cubelinux-image/config/plasma/plasma-setup-hide-edit-mode \
     /usr/libexec/cubelinux-plasma-setup-hide-edit-mode
-COPY config/plasma/plasma-setup-hide-edit-mode.service \
+COPY cubelinux-image/config/plasma/plasma-setup-hide-edit-mode.service \
     /usr/lib/systemd/user/cubelinux-plasma-setup-hide-edit-mode.service
 RUN mkdir -p /usr/lib/systemd/user/default.target.wants && \
     ln -s ../cubelinux-plasma-setup-hide-edit-mode.service \
         /usr/lib/systemd/user/default.target.wants/cubelinux-plasma-setup-hide-edit-mode.service
-COPY bootc/kargs.d/10-quiet-boot.toml /usr/lib/bootc/kargs.d/10-quiet-boot.toml
-COPY .image-build/services.txt /tmp/component-services.txt
+COPY cubelinux-image/bootc/kargs.d/10-quiet-boot.toml /usr/lib/bootc/kargs.d/10-quiet-boot.toml
+COPY cubelinux-image/.image-build/services.txt /tmp/component-services.txt
 RUN firewall-offline-cmd --policy-desktop && \
     systemctl --root=/ enable NetworkManager.service firewalld.service && \
     systemctl --root=/ enable --force sddm.service && \
@@ -74,9 +98,9 @@ RUN firewall-offline-cmd --policy-desktop && \
     rm -f /tmp/component-services.txt
 
 # Verify the completed filesystem before BuildKit exports or publishes it.
-RUN --mount=type=bind,source=.image-build,target=/tmp/cubelinux-image-build,ro \
-    --mount=type=bind,source=scripts,target=/tmp/cubelinux-image-scripts,ro \
-    --mount=type=bind,source=config,target=/tmp/config,ro \
+RUN --mount=type=bind,source=cubelinux-image/.image-build,target=/tmp/cubelinux-image-build,ro \
+    --mount=type=bind,source=cubelinux-image/scripts,target=/tmp/cubelinux-image-scripts,ro \
+    --mount=type=bind,source=cubelinux-image/config,target=/tmp/config,ro \
     python3 /tmp/cubelinux-image-scripts/verify_image.py \
         --rootfs / \
         --distro /tmp/cubelinux-image-build/distro.json \
