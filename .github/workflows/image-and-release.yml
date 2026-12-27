@@ -1,4 +1,4 @@
-name: Build and publish bootc image
+name: Build cubelinux image and VM disks
 
 on:
   push:
@@ -10,14 +10,14 @@ on:
       - '.dockerignore'
       - 'cubelinux-image/**'
       - 'cubelinux-updater/**'
-      - 'cubelinux-vshell/**'
+      - 'cubelinux-subsystem/**'
       - '.github/workflows/image-and-release.yml'
   pull_request:
     paths:
       - '.dockerignore'
       - 'cubelinux-image/**'
       - 'cubelinux-updater/**'
-      - 'cubelinux-vshell/**'
+      - 'cubelinux-subsystem/**'
       - '.github/workflows/image-and-release.yml'
   workflow_dispatch:
   schedule:
@@ -227,3 +227,99 @@ jobs:
           subject-name: ${{ steps.image.outputs.name }}
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: false
+
+  build-disk-images:
+    name: Build RAW and VHDX artifacts
+    needs: build-image
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Reclaim runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          mkdir -p "$GITHUB_WORKSPACE/disk-artifacts"
+          df -h /
+
+      - name: Build RAW and VHDX images
+        env:
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image_ref="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          docker run --rm --privileged \
+            --mount type=volume,dst=/run/osbuild \
+            --mount type=volume,dst=/var/tmp \
+            --mount type=volume,dst=/var/lib/containers \
+            --volume "$GITHUB_WORKSPACE/disk-artifacts:/disk-artifacts" \
+            --env IMAGE_REF="$image_ref" \
+            --env GITHUB_SHA \
+            --env REGISTRY_USERNAME \
+            --env REGISTRY_TOKEN \
+            fedora:44 bash -euc '
+              dnf -y install podman image-builder qemu-img fuse-overlayfs
+              mkdir -p /etc/containers/containers.conf.d
+              cat > /etc/containers/containers.conf.d/99-github-actions.conf <<EOF
+          [containers]
+          cgroups = "disabled"
+          EOF
+              cat > /etc/containers/storage.conf <<EOF
+          [storage]
+          driver = "overlay"
+
+          [storage.options.overlay]
+          mount_program = "/usr/bin/fuse-overlayfs"
+          EOF
+              export CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf
+              trap "df -h / /var/tmp /run/osbuild /var/lib/containers || true" EXIT
+              printf "%s" "$REGISTRY_TOKEN" | podman login ghcr.io \
+                --username "$REGISTRY_USERNAME" --password-stdin
+              podman pull "$IMAGE_REF"
+
+              image-builder build \
+                --output-dir /disk-artifacts \
+                --output-name "cubelinux-${GITHUB_SHA}" \
+                --bootc-ref "$IMAGE_REF" \
+                --bootc-default-fs ext4 \
+                bootc-generic-raw
+
+              mapfile -t raw_images < <(find /disk-artifacts -maxdepth 1 \
+                -type f -name "*.raw" -print)
+              if [[ "${#raw_images[@]}" -ne 1 ]]; then
+                echo "Expected one RAW image, found ${#raw_images[@]}" >&2
+                exit 1
+              fi
+              raw_image="/disk-artifacts/cubelinux-${GITHUB_SHA}.raw"
+              if [[ "${raw_images[0]}" != "$raw_image" ]]; then
+                mv "${raw_images[0]}" "$raw_image"
+              fi
+
+              vhdx_image="/disk-artifacts/cubelinux-${GITHUB_SHA}.vhdx"
+              qemu-img convert -p -f raw -O vhdx -o subformat=dynamic \
+                "$raw_image" "$vhdx_image"
+              qemu-img info "$raw_image"
+              qemu-img info "$vhdx_image"
+              sha256sum "$raw_image" "$vhdx_image" \
+                > /disk-artifacts/SHA256SUMS
+              chmod 0644 "$raw_image" "$vhdx_image" \
+                /disk-artifacts/SHA256SUMS
+              printf "commit=%s\nimage=%s\nraw_size_bytes=%s\nvhdx_size_bytes=%s\n" \
+                "$GITHUB_SHA" "$IMAGE_REF" \
+                "$(stat -c %s "$raw_image")" \
+                "$(stat -c %s "$vhdx_image")" \
+                > /disk-artifacts/cubelinux-disk-images-build.txt
+              chmod 0644 /disk-artifacts/cubelinux-disk-images-build.txt
+            '
+
+      - name: Upload VM disk artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cubelinux-vm-disks-${{ github.sha }}
+          path: |
+            disk-artifacts/cubelinux-${{ github.sha }}.raw
+            disk-artifacts/cubelinux-${{ github.sha }}.vhdx
+            disk-artifacts/SHA256SUMS
+            disk-artifacts/cubelinux-disk-images-build.txt
+          if-no-files-found: error
+          retention-days: 90

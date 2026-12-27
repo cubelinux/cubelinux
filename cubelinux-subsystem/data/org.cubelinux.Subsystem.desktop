@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Subsystem
+Comment=Set up and open your cubelinux Fedora environment
+Exec=cubelinux-subsystem
+Icon=utilities-terminal
+Terminal=false
+Categories=System;Utility;

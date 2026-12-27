@@ -14,29 +14,6 @@ RUN dnf -y install \
         ${PACKAGES} && \
     dnf clean all
 
-FROM packages AS app-build
-
-RUN dnf -y install \
-        cmake \
-        extra-cmake-modules \
-        gcc-c++ \
-        kf6-kstatusnotifieritem-devel \
-        qt6-qtbase-devel \
-        qt6-qtdeclarative-devel \
-        qt6-qtquickcontrols2-devel && \
-    dnf clean all
-
-COPY cubelinux-updater/ /tmp/cubelinux-updater/
-COPY cubelinux-vshell/ /tmp/cubelinux-vshell/
-RUN cmake -S /tmp/cubelinux-updater -B /tmp/updater-build \
-        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build /tmp/updater-build --parallel && \
-    DESTDIR=/tmp/native-artifacts cmake --install /tmp/updater-build && \
-    cmake -S /tmp/cubelinux-vshell -B /tmp/vshell-build \
-        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build /tmp/vshell-build --parallel && \
-    DESTDIR=/tmp/native-artifacts cmake --install /tmp/vshell-build
-
 FROM packages AS kio-build
 
 COPY cubelinux-image/patches/kf6-kio-kiosk-launch-policy.patch /tmp/kf6-kio-kiosk-launch-policy.patch
@@ -67,7 +44,6 @@ RUN set -eux; \
     bootc container lint
 
 COPY cubelinux-image/.image-build/rootfs/ /
-COPY --from=app-build /tmp/native-artifacts/ /
 
 # Reserve a trusted KDE applications subdirectory backed by writable /var.
 RUN install -d -o root -g root -m 0755 /usr/local/share/applications/cubelinux

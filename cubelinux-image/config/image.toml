@@ -43,6 +43,7 @@ base = [
   "plymouth",
   "plymouth-system-theme",
   "polkit",
+  "python3-pyside6",
   "qt6-qtdeclarative",
   "sddm",
   "sddm-breeze",
@@ -83,5 +84,5 @@ id = "updater"
 path = "cubelinux-updater"
 
 [[components]]
-id = "vshell"
-path = "cubelinux-vshell"
+id = "subsystem"
+path = "cubelinux-subsystem"

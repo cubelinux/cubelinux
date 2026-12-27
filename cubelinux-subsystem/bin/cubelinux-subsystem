@@ -1,0 +1,10 @@
+#!/usr/bin/python3
+"""Start the image-installed cubelinux Linux Subsystem application."""
+
+import sys
+
+sys.path.insert(0, "/usr/lib/cubelinux-subsystem")
+
+from cubelinux_subsystem.main import main
+
+raise SystemExit(main())

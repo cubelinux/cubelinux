@@ -6,7 +6,7 @@
 
 <p align="center">A KDE Plasma desktop built for everyday computing.</p>
 
-[![Build and publish bootc image](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml/badge.svg)](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml)
+[![Build cubelinux image and VM disks](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml/badge.svg)](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml)
 
 ## About cubelinux
 
@@ -24,11 +24,11 @@ customization, and restricts user-defined application
 launchers and autostart entries. Patched KIO blocks launching executable files
 and user-created desktop launchers. Dolphin's terminal actions stay unavailable
 while shell access is disabled. A dedicated Konsole launcher opens the locked
-Fedora Virtual Shell profile; KDE hides Konsole's stock launcher, and the image
+Fedora Linux Subsystem profile; KDE hides Konsole's stock launcher, and the image
 adds no separate host-shell profile. These are exploratory desktop
 restrictions, not an operating-system security boundary.
 
-Virtual Shell provides a separate Fedora environment for running command-line
+Linux Subsystem provides a separate Fedora environment for running command-line
 tools. It is under active development while its unprivileged container setup
 and networking are completed.
 
@@ -39,7 +39,7 @@ delivered and updated as a complete system image.
 
 ### Monorepo layout
 
-Image assembly, the updater, and VShell live in one repository. Component
+Image assembly, the updater, and Subsystem live in one repository. Component
 sources stay in their own top-level directories, and the image builder stages
 only the files declared by each component manifest.
 
@@ -54,8 +54,8 @@ cubelinux/
 |   |-- tests/                         # Image-builder unit tests
 |   |-- Containerfile
 |   `-- README.md
-|-- cubelinux-updater/                 # C++ updater, QML, and component.toml
-`-- cubelinux-vshell/                  # C++ Virtual Shell, QML, and component.toml
+|-- cubelinux-updater/                 # Python/PySide6 updater, QML, and component.toml
+`-- cubelinux-subsystem/                  # Python/PySide6 Linux Subsystem and component.toml
 ```
 
 ### What belongs where
@@ -71,7 +71,7 @@ cubelinux/
   pinning Dolphin as Plasma creates the initial panel for a new profile. They
   do not rewrite existing user profiles. Keep the selected global theme in
   `kdeglobals`.
-- **`cubelinux-updater/component.toml`** and **`cubelinux-vshell/component.toml`**
+- **`cubelinux-updater/component.toml`** and **`cubelinux-subsystem/component.toml`**
   describe each app's image contribution:
   packages it needs, systemd services to enable, and files to install with
   their source path, destination, and mode. Components can also declare
@@ -79,9 +79,9 @@ cubelinux/
   Keep each app's code and local assets in its own top-level folder.
 - **`cubelinux-image/Containerfile`** contains shared image build operations.
   Declare component files and runtime packages in the component manifest.
-  It compiles the updater and Virtual Shell with CMake in an intermediate
-  Fedora stage, then copies only their binaries into the final image. Compiler
-  and Qt/KDE development packages stay out of the installed system.
+  The updater and Linux Subsystem are installed from their component manifests;
+  their Python modules and launchers are staged directly into the image. The
+  Qt runtime is declared as an image package and no app compiler stage is used.
   It also builds the installed KF6 KIO subpackages from the matching Fedora
   source RPM with the cubelinux kiosk
   launch policy patch in an intermediate stage, then installs those patched
@@ -102,11 +102,11 @@ cubelinux/
 - **`cubelinux-image/bootc/` and `cubelinux-image/config/`** hold settings
   shared by the base system and desktop, not files owned by one app.
 
-The updater and Virtual Shell desktop applications and backends are native
-C++/Qt. Their existing QML screens remain application assets under each app's
-`qml/` directory. Python scripts under `cubelinux-image/scripts/` are image
-assembly and verification tools; they are not installed as application
-runtimes.
+The updater and Linux Subsystem desktop applications and backends use Python,
+PySide6, and Qt Quick/QML. Their Python modules and QML screens live under each
+app's `src/` directory and are installed by the component manifests. Python
+scripts under `cubelinux-image/scripts/` remain image assembly and verification
+tools.
 
 Component manifests currently support files under `/usr` or `/etc`, package
 names, and systemd unit names. Sources must be relative to the component folder.
@@ -116,7 +116,7 @@ to the image configuration.
 ### Adding or updating a component
 
 1. Update the app and its `component.toml` in `cubelinux-updater/` or
-   `cubelinux-vshell/`.
+   `cubelinux-subsystem/`.
 2. The image workflow runs automatically when a component folder changes.
 3. `cubelinux-image/config/image.toml` selects components by local path. Remove
    its `[[components]]` entry to exclude a component from the image.
@@ -138,7 +138,11 @@ that use temporary files.
 
 The GitHub image workflow verifies the completed filesystem during the
 BuildKit build, then rechunks the image by RPM content before publishing the
-final OCI image to GHCR. Stable package layers can be reused by bootc clients
+final OCI image to GHCR. For successful pushes and manual runs, a dependent
+job uses Fedora Image Builder to create a generic RAW disk image, converts it
+to a dynamically allocated VHDX, and uploads both formats plus SHA-256 checksums
+and build metadata as a commit-named artifact retained for 90 days. Stable
+package layers can be reused by bootc clients
 when another package changes. The published layers use standard OCI zstd
 compression; the workflow does not enable the separate `zstd:chunked` format,
 which is not currently supported by every bootc storage backend. The workflow

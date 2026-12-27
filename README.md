@@ -6,7 +6,7 @@
 
 <p align="center">A KDE Plasma desktop built for everyday computing.</p>
 
-[![Build and publish bootc image](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml/badge.svg)](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml)
+[![Build cubelinux image and VM disks](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml/badge.svg)](https://github.com/cubelinux/cubelinux/actions/workflows/image-and-release.yml)
 
 > [!WARNING]
 >
@@ -41,14 +41,14 @@ Command, locks desktop customization, and restricts user-defined application
 launchers and autostart entries. Patched KIO blocks launching executable files
 and user-created desktop launchers. Dolphin's terminal actions stay unavailable
 while shell access is disabled. A dedicated Konsole launcher opens the locked
-Fedora Virtual Shell profile; KDE hides Konsole's stock launcher, and the image
+Fedora Linux Subsystem profile; KDE hides Konsole's stock launcher, and the image
 adds no separate host-shell profile. These settings guide the desktop
 interface; they do not confine commands run by an allowed application.
 
 The system includes an updater for checking and downloading cubelinux image
 updates. When an update is ready, restart to complete the installation.
 
-Virtual Shell provides a separate Fedora environment for running command-line
+Linux Subsystem provides a separate Fedora environment for running command-line
 tools and graphical applications.
 
 ## Published system image
@@ -73,24 +73,27 @@ The image workflow publishes these tags:
 
 ## Monorepo layout
 
-The cubelinux monorepo contains the bootc image builder, updater, and VShell.
+The cubelinux monorepo contains the bootc image builder, updater, and Subsystem.
 Each project keeps its own source and component manifest in a top-level folder.
 
 ```text
 cubelinux/
 |-- cubelinux-image/
 |-- cubelinux-updater/
-`-- cubelinux-vshell/
+`-- cubelinux-subsystem/
 ```
 
 The GitHub Actions image workflow runs when any of these project folders
-changes. It stages updater and VShell files from the local component folders,
+changes. It stages updater and Subsystem files from the local component folders,
 builds and verifies the image, rechunks it by RPM content, and publishes the
-final OCI image to GHCR.
+final OCI image to GHCR. On successful pushes and manual runs, a dependent job
+uses Fedora Image Builder to create a RAW disk image and converts it to a
+dynamic VHDX for Hyper-V. Both disks, checksums, and build metadata are uploaded
+as a commit-named GitHub Actions artifact retained for 90 days.
 
 See [the image-builder README](cubelinux-image/README.md),
 [the updater README](cubelinux-updater/README.md),
-[the VShell README](cubelinux-vshell/README.md) for project-specific details.
+[the Subsystem README](cubelinux-subsystem/README.md) for project-specific details.
 
 ## License
 
