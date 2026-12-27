@@ -282,7 +282,7 @@ jobs:
                 --output-name "cubelinux-${GITHUB_SHA}" \
                 --bootc-ref "$IMAGE_REF" \
                 --bootc-default-fs ext4 \
-                bootc-generic-raw
+                raw
 
               mapfile -t raw_images < <(find /disk-artifacts -maxdepth 1 \
                 -type f -name "*.raw" -print)
