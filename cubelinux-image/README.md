@@ -139,9 +139,21 @@ that use temporary files.
 The GitHub image workflow verifies the completed filesystem during the
 BuildKit build, then rechunks the image by RPM content before publishing the
 final OCI image to GHCR. For successful pushes and manual runs, a dependent
-job uses Fedora Image Builder to create a generic RAW disk image, converts it
-to a dynamically allocated VHDX, and uploads both formats plus SHA-256 checksums
-and build metadata as a commit-named artifact retained for 90 days. Stable
+job uses Fedora Image Builder to create a generic RAW disk image and converts
+it to a dynamically allocated VHDX. It compresses both disks with Zstandard
+and uploads them as separate commit-named `cubelinux-raw-*` and
+`cubelinux-vhdx-*` artifacts. Each artifact includes its compressed disk,
+SHA-256 checksum, and build metadata; artifacts are retained for 90 days. After
+downloading and extracting an artifact, verify and decompress the RAW disk with
+commands like these:
+
+```sh
+sha256sum -c cubelinux-<commit>.raw.zst.sha256
+zstd -d cubelinux-<commit>.raw.zst -o cubelinux.raw
+```
+
+Use the matching `.vhdx.zst` filename and checksum for a VHDX download.
+Decompression needs enough free space for the full virtual disk size. Stable
 package layers can be reused by bootc clients
 when another package changes. The published layers use standard OCI zstd
 compression; the workflow does not enable the separate `zstd:chunked` format,

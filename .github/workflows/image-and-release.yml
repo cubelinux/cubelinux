@@ -258,7 +258,7 @@ jobs:
             --env REGISTRY_USERNAME \
             --env REGISTRY_TOKEN \
             fedora:44 bash -euc '
-              dnf -y install podman image-builder qemu-img fuse-overlayfs
+              dnf -y install podman image-builder qemu-img fuse-overlayfs zstd
               mkdir -p /etc/containers/containers.conf.d
               cat > /etc/containers/containers.conf.d/99-github-actions.conf <<EOF
           [containers]
@@ -300,26 +300,53 @@ jobs:
                 "$raw_image" "$vhdx_image"
               qemu-img info "$raw_image"
               qemu-img info "$vhdx_image"
-              sha256sum "$raw_image" "$vhdx_image" \
-                > /disk-artifacts/SHA256SUMS
-              chmod 0644 "$raw_image" "$vhdx_image" \
-                /disk-artifacts/SHA256SUMS
-              printf "commit=%s\nimage=%s\nraw_size_bytes=%s\nvhdx_size_bytes=%s\n" \
+              raw_size_bytes="$(stat -c %s "$raw_image")"
+              vhdx_size_bytes="$(stat -c %s "$vhdx_image")"
+              raw_archive="${raw_image}.zst"
+              vhdx_archive="${vhdx_image}.zst"
+              zstd --threads=0 --rm -10 "$raw_image" -o "$raw_archive"
+              zstd --threads=0 --rm -10 "$vhdx_image" -o "$vhdx_archive"
+              zstd --test "$raw_archive"
+              zstd --test "$vhdx_archive"
+              raw_archive_size_bytes="$(stat -c %s "$raw_archive")"
+              vhdx_archive_size_bytes="$(stat -c %s "$vhdx_archive")"
+              (
+                cd /disk-artifacts
+                sha256sum "$(basename "$raw_archive")" \
+                  > "$(basename "$raw_archive").sha256"
+                sha256sum "$(basename "$vhdx_archive")" \
+                  > "$(basename "$vhdx_archive").sha256"
+              )
+              printf "commit=%s\nimage=%s\nraw_size_bytes=%s\nraw_compressed_size_bytes=%s\nvhdx_size_bytes=%s\nvhdx_compressed_size_bytes=%s\ncompression=zstd\n" \
                 "$GITHUB_SHA" "$IMAGE_REF" \
-                "$(stat -c %s "$raw_image")" \
-                "$(stat -c %s "$vhdx_image")" \
+                "$raw_size_bytes" "$raw_archive_size_bytes" \
+                "$vhdx_size_bytes" "$vhdx_archive_size_bytes" \
                 > /disk-artifacts/cubelinux-disk-images-build.txt
-              chmod 0644 /disk-artifacts/cubelinux-disk-images-build.txt
+              chmod 0644 "$raw_archive" "$vhdx_archive" \
+                "$raw_archive.sha256" "$vhdx_archive.sha256" \
+                /disk-artifacts/cubelinux-disk-images-build.txt
             '
 
-      - name: Upload VM disk artifacts
+      - name: Upload compressed RAW disk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cubelinux-vm-disks-${{ github.sha }}
+          name: cubelinux-raw-${{ github.sha }}
           path: |
-            disk-artifacts/cubelinux-${{ github.sha }}.raw
-            disk-artifacts/cubelinux-${{ github.sha }}.vhdx
-            disk-artifacts/SHA256SUMS
+            disk-artifacts/cubelinux-${{ github.sha }}.raw.zst
+            disk-artifacts/cubelinux-${{ github.sha }}.raw.zst.sha256
             disk-artifacts/cubelinux-disk-images-build.txt
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+      - name: Upload compressed VHDX disk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cubelinux-vhdx-${{ github.sha }}
+          path: |
+            disk-artifacts/cubelinux-${{ github.sha }}.vhdx.zst
+            disk-artifacts/cubelinux-${{ github.sha }}.vhdx.zst.sha256
+            disk-artifacts/cubelinux-disk-images-build.txt
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 90
