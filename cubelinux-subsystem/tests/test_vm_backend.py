@@ -156,7 +156,7 @@ class VmBackendTests(unittest.TestCase):
             patch.object(vm_backend, "_data_root", return_value=self.data_root),
             patch.object(vm_backend, "_operation_lock", return_value=contextlib.nullcontext()),
             patch.object(vm_backend, "is_initialized", return_value=True),
-            patch.object(vm_backend, "_qemu_pid", side_effect=(None, 4242)),
+            patch.object(vm_backend, "_qemu_pid", side_effect=(None, 4242, 4242)),
             patch.object(vm_backend, "_qmp_path", return_value=qmp),
             patch.object(vm_backend, "_serial_path", return_value=serial),
             patch.object(vm_backend, "_create_instance_locked"),
