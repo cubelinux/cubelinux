@@ -1,130 +1,64 @@
-"""Qt controller for the Linux Subsystem setup and workspace window."""
+"""Qt controller for the local QEMU Subsystem VM."""
 
-import urllib.error
-import urllib.request
-from pathlib import Path
+from PySide6.QtCore import Property, QObject, QThread, Signal, Slot
 
-from PySide6.QtCore import Property, QObject, QProcess, QThread, QTimer, Signal, Slot
-from PySide6.QtWidgets import QFileDialog
-
-from .lxc_backend import SubsystemError, is_initialized, status
-from .lxc_setup import destroy_container, initialize
-from .port_forwarding import list_forwarded_ports, set_public_access
-from .shared_folders import add_shared_folder, list_shared_folders, remove_shared_folder
+from . import vm_backend
 
 
-class SetupWorker(QThread):
+class VmWorker(QThread):
     progress = Signal(str)
-    succeeded = Signal()
+    succeeded = Signal(str, object)
     failed = Signal(str)
 
-    def __init__(self, *, destroy: bool = False, parent: QObject | None = None) -> None:
+    def __init__(self, operation: str, payload: object = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.destroy = destroy
+        self.operation = operation
+        self.payload = payload
 
     def run(self) -> None:
         try:
-            if self.destroy:
-                destroy_container(self.progress.emit)
+            result: object = None
+            if self.operation == "setup":
+                vm_backend.initialize(self.progress.emit)
+            elif self.operation == "start":
+                vm_backend.start(self.progress.emit)
+            elif self.operation == "stop":
+                vm_backend.stop()
+            elif self.operation == "reset":
+                vm_backend.reset(self.progress.emit)
+            elif self.operation == "terminal":
+                vm_backend.open_terminal()
+            elif self.operation == "apps":
+                result = vm_backend.list_apps()
+            elif self.operation == "launch-app":
+                result = vm_backend.launch_app(str(self.payload))
+            elif self.operation == "share-files":
+                result = vm_backend.share_files(list(self.payload or []))
             else:
-                initialize(self.progress.emit)
-        except (SubsystemError, OSError) as error:
+                raise ValueError(f"Unknown VM operation: {self.operation}")
+        except (vm_backend.SubsystemError, OSError, ValueError) as error:
             self.failed.emit(str(error))
-        except Exception as error:  # Present unexpected failures instead of leaving the UI stuck.
-            self.failed.emit(f"Unexpected setup error: {error}")
+        except Exception as error:  # Keep an unexpected failure visible to the user.
+            self.failed.emit(f"Unexpected VM error: {error}")
         else:
-            self.succeeded.emit()
-
-
-class SharedFolderWorker(QThread):
-    progress = Signal(str)
-    succeeded = Signal(object)
-    failed = Signal(str)
-
-    def __init__(self, action: str, value: str, parent: QObject | None = None) -> None:
-        super().__init__(parent)
-        self.action = action
-        self.value = value
-
-    def run(self) -> None:
-        try:
-            if self.action == "add":
-                folders = add_shared_folder(self.value, self.progress.emit)
-            else:
-                folders = remove_shared_folder(self.value, self.progress.emit)
-        except (SubsystemError, OSError) as error:
-            self.failed.emit(str(error))
-        except Exception as error:  # Keep a folder operation failure visible in the UI.
-            self.failed.emit(f"Unexpected folder sharing error: {error}")
-        else:
-            self.succeeded.emit(folders)
-
-
-class ConnectivityWorker(QThread):
-    succeeded = Signal()
-    failed = Signal(str)
-
-    def run(self) -> None:
-        request = urllib.request.Request(
-            "https://ghcr.io/v2/",
-            headers={"User-Agent": "cubelinux-subsystem"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=6) as response:
-                if response.status != 200:
-                    raise OSError(f"GHCR returned HTTP {response.status}.")
-        except urllib.error.HTTPError as error:
-            # OCI registries normally require authentication, so 401 at this
-            # endpoint confirms that DNS, TLS, and the registry are reachable.
-            if error.code == 401:
-                self.succeeded.emit()
-                return
-            self.failed.emit(f"GHCR returned HTTP {error.code}.")
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
-            self.failed.emit(str(error.reason if isinstance(error, urllib.error.URLError) else error))
-        else:
-            self.succeeded.emit()
+            self.succeeded.emit(self.operation, result)
 
 
 class SetupController(QObject):
     progressChanged = Signal()
     stateChanged = Signal()
-    containerStatusChanged = Signal()
-    sharedFoldersChanged = Signal()
-    folderSharingChanged = Signal()
-    forwardedPortsChanged = Signal()
-    portForwardingChanged = Signal()
-    connectivityChanged = Signal()
 
     def __init__(self) -> None:
         super().__init__()
+        self._worker: VmWorker | None = None
+        self._busy = False
         self._progress = ""
         self._progress_title = ""
         self._progress_percent = -1
-        self._worker: SetupWorker | None = None
-        self._connectivity_worker: ConnectivityWorker | None = None
-        self._connectivity_status = "unknown"
-        self._connectivity_error = ""
-        self._folder_worker: SharedFolderWorker | None = None
-        self._folder_sharing_busy = False
-        self._folder_sharing_message = ""
-        self._folder_sharing_error = False
-        try:
-            self._shared_folders = list_shared_folders()
-        except SubsystemError as error:
-            self._shared_folders = []
-            self._folder_sharing_message = str(error)
-            self._folder_sharing_error = True
-        self._forwarded_ports = list_forwarded_ports()
-        self._port_forwarding_message = ""
-        self._busy = False
-        self._destroying = False
-        self._container_status = "not-set-up"
-        self._port_timer = QTimer(self)
-        self._port_timer.setInterval(2000)
-        self._port_timer.timeout.connect(self._refresh_forwarded_ports)
-        self._port_timer.start()
-        self.refreshStatus()
+        self._vm_status = vm_backend.status()
+        self._apps: list[dict[str, str]] = []
+        self._apps_status = "Start the guest to discover and open its installed apps."
+        self._apps_loaded = False
 
     @Property(str, notify=progressChanged)
     def progress(self) -> str:
@@ -132,312 +66,199 @@ class SetupController(QObject):
 
     @Property(str, notify=progressChanged)
     def progressTitle(self) -> str:
-        return self._progress_title or "Setting up Fedora"
+        return self._progress_title
 
-    @Property(bool, notify=progressChanged)
-    def setupFailed(self) -> bool:
-        return self._progress_title == "Setup failed"
+    @Property(int, notify=progressChanged)
+    def progressPercent(self) -> int:
+        return self._progress_percent
 
     @Property(bool, notify=progressChanged)
     def setupComplete(self) -> bool:
         return self._progress_title == "Setup complete"
 
     @Property(bool, notify=progressChanged)
-    def destroyFailed(self) -> bool:
-        return self._progress_title == "Destroy failed"
-
-    @Property(int, notify=progressChanged)
-    def progressPercent(self) -> int:
-        return self._progress_percent
+    def setupFailed(self) -> bool:
+        return self._progress_title == "Setup failed"
 
     @Property(bool, notify=stateChanged)
     def busy(self) -> bool:
         return self._busy
 
-    @Property(str, notify=connectivityChanged)
-    def connectivityStatus(self) -> str:
-        return self._connectivity_status
-
-    @Property(str, notify=connectivityChanged)
-    def connectivityError(self) -> str:
-        return self._connectivity_error
-
     @Property(bool, notify=stateChanged)
     def ready(self) -> bool:
-        return self._destroying or is_initialized()
+        return vm_backend.is_initialized()
 
     @Property(bool, notify=stateChanged)
-    def destroying(self) -> bool:
-        return self._destroying
+    def vmRunning(self) -> bool:
+        return self._vm_status == "running"
 
-    @Property(list, notify=sharedFoldersChanged)
-    def sharedFolders(self) -> list[dict[str, str]]:
-        return self._shared_folders
+    @Property(str, notify=stateChanged)
+    def vmStatus(self) -> str:
+        return self._vm_status
 
-    @Property(list, notify=forwardedPortsChanged)
-    def forwardedPorts(self) -> list[dict[str, object]]:
-        return self._forwarded_ports
+    @Property(list, notify=stateChanged)
+    def apps(self) -> list[dict[str, str]]:
+        return self._apps
 
-    @Property(str, notify=portForwardingChanged)
-    def portForwardingMessage(self) -> str:
-        return self._port_forwarding_message
+    @Property(str, notify=stateChanged)
+    def appsStatus(self) -> str:
+        return self._apps_status
 
-    @Property(str, constant=True)
-    def sharedHomePath(self) -> str:
-        return f"/home/{Path.home().name}"
+    @Property(bool, notify=stateChanged)
+    def appsLoaded(self) -> bool:
+        return self._apps_loaded
 
-    @Property(bool, notify=folderSharingChanged)
-    def folderSharingBusy(self) -> bool:
-        return self._folder_sharing_busy
+    @Property(str, notify=stateChanged)
+    def vmAcceleration(self) -> str:
+        return vm_backend.acceleration()
 
-    @Property(str, notify=folderSharingChanged)
-    def folderSharingMessage(self) -> str:
-        return self._folder_sharing_message
-
-    @Property(bool, notify=folderSharingChanged)
-    def folderSharingError(self) -> bool:
-        return self._folder_sharing_error
-
-    @Property(str, notify=containerStatusChanged)
-    def containerStatus(self) -> str:
-        return self._container_status
+    @Property(str, notify=stateChanged)
+    def vmGraphics(self) -> str:
+        return vm_backend.gpu_mode()
 
     @Slot()
     def refreshStatus(self) -> None:
-        try:
-            current = status()
-        except (SubsystemError, OSError):
-            current = "unknown"
-        if current != self._container_status:
-            self._container_status = current
-            self.containerStatusChanged.emit()
+        current = vm_backend.status()
+        if current != self._vm_status:
+            self._vm_status = current
+            self.stateChanged.emit()
+        if current == "running" and not self._apps_loaded and not self._busy:
+            self.refreshApps()
 
     @Slot()
     def setup(self) -> None:
-        if (self.busy or self.folderSharingBusy or self.ready
-                or self._connectivity_status != "online"):
+        if self._busy or self.ready:
             return
-        self._start_worker()
+        self._start_worker("setup")
 
     @Slot()
-    def checkInternet(self) -> None:
-        if self._connectivity_worker is not None and self._connectivity_worker.isRunning():
+    def startVm(self) -> None:
+        if self._busy or not self.ready or self.vmRunning:
             return
-        self._connectivity_status = "checking"
-        self._connectivity_error = ""
-        self.connectivityChanged.emit()
-        self._connectivity_worker = ConnectivityWorker(self)
-        self._connectivity_worker.succeeded.connect(self._connectivity_succeeded)
-        self._connectivity_worker.failed.connect(self._connectivity_failed)
-        self._connectivity_worker.finished.connect(self._connectivity_finished)
-        self._connectivity_worker.start()
+        self._start_worker("start")
 
     @Slot()
-    def _connectivity_succeeded(self) -> None:
-        self._connectivity_status = "online"
-        self._connectivity_error = ""
-        self.connectivityChanged.emit()
+    def stopVm(self) -> None:
+        if self._busy or not self.vmRunning:
+            return
+        self._start_worker("stop")
+
+    @Slot()
+    def openTerminal(self) -> None:
+        if self._busy or not self.ready:
+            return
+        self._start_worker("terminal")
+
+    @Slot()
+    def resetVm(self) -> None:
+        if self._busy or not self.ready:
+            return
+        self._start_worker("reset")
+
+    @Slot()
+    def refreshApps(self) -> None:
+        if self._busy or not self.ready or not self.vmRunning:
+            return
+        self._start_worker("apps")
 
     @Slot(str)
-    def _connectivity_failed(self, error: str) -> None:
-        self._connectivity_status = "offline"
-        self._connectivity_error = error
-        self.connectivityChanged.emit()
-
-    @Slot()
-    def _connectivity_finished(self) -> None:
-        self._connectivity_worker = None
-
-    @Slot()
-    def destroyContainer(self) -> None:
-        if self.busy or self.folderSharingBusy or (not self.ready and self._progress_title != "Destroy failed"):
+    def launchApp(self, app_id: str) -> None:
+        if self._busy or not self.ready or not self.vmRunning or not app_id:
             return
-        self._destroying = True
-        self._start_worker(destroy=True)
+        self._start_worker("launch-app", app_id)
 
-    def _start_worker(self, *, destroy: bool = False) -> None:
+    @Slot("QVariantList")
+    def shareFiles(self, paths: list[object]) -> None:
+        if self._busy or not self.ready or not self.vmRunning or not paths:
+            return
+        self._start_worker("share-files", [str(path) for path in paths])
+
+    def _start_worker(self, operation: str, payload: object = None) -> None:
         self._busy = True
-        self._progress = "Destroying cubelinux Runtime…" if destroy else "Getting ready…"
-        self._progress_title = "Destroying cubelinux Runtime" if destroy else "Getting ready"
+        self._progress = {
+            "setup": "Preparing the local VM",
+            "start": "Starting the virtual machine",
+            "stop": "Stopping the virtual machine",
+            "terminal": "Opening the terminal",
+            "reset": "Replacing the virtual machine from the bundled guest image",
+            "apps": "Loading installed guest apps",
+            "launch-app": "Opening guest app",
+            "share-files": "Copying files to the guest",
+        }[operation]
+        self._progress_title = {
+            "setup": "Setting up Linux",
+            "start": "Starting Linux",
+            "stop": "Stopping Linux",
+            "terminal": "Opening terminal",
+            "reset": "Recreating Linux",
+            "apps": "Loading guest apps",
+            "launch-app": "Opening guest app",
+            "share-files": "Copying files to the guest",
+        }[operation]
         self._progress_percent = -1
         self.progressChanged.emit()
-        self._worker = SetupWorker(destroy=destroy, parent=self)
+        self.stateChanged.emit()
+        self._worker = VmWorker(operation, payload, self)
         self._worker.progress.connect(self._set_progress)
-        if destroy:
-            self._worker.succeeded.connect(self._destroy_succeeded)
-            self._worker.failed.connect(self._destroy_failed)
-        else:
-            self._worker.succeeded.connect(self._setup_succeeded)
-            self._worker.failed.connect(self._setup_failed)
-        self._worker.finished.connect(self._worker_finished)
-        self.stateChanged.emit()
+        self._worker.succeeded.connect(self._succeeded)
+        self._worker.failed.connect(self._failed)
+        self._worker.finished.connect(self._finished)
         self._worker.start()
-
-    @Slot(str)
-    def addSharedFolder(self, folder: str) -> None:
-        self._start_folder_worker("add", folder)
-
-    @Slot()
-    def chooseSharedFolder(self) -> None:
-        if self.busy or self.folderSharingBusy or self.destroying or not self.ready:
-            return
-        folder = QFileDialog.getExistingDirectory(
-            None,
-            "Choose a folder to share with Fedora",
-            str(Path.home()),
-            QFileDialog.Option.ShowDirsOnly,
-        )
-        if folder:
-            self.addSharedFolder(folder)
-
-    @Slot(str)
-    def removeSharedFolder(self, share_id: str) -> None:
-        self._start_folder_worker("remove", share_id)
-
-    @Slot(int, bool)
-    def setPortPublicAccess(self, port: int, enabled: bool) -> None:
-        try:
-            set_public_access(port, enabled)
-        except SubsystemError as error:
-            self._port_forwarding_message = str(error)
-            self.portForwardingChanged.emit()
-            return
-        self._port_forwarding_message = ""
-        self._forwarded_ports = [
-            {**entry, "publicAccess": enabled} if entry.get("port") == port else entry
-            for entry in self._forwarded_ports
-        ]
-        self.forwardedPortsChanged.emit()
-        self.portForwardingChanged.emit()
-
-    @Slot()
-    def _refresh_forwarded_ports(self) -> None:
-        ports = list_forwarded_ports()
-        if ports != self._forwarded_ports:
-            self._forwarded_ports = ports
-            self.forwardedPortsChanged.emit()
-
-    def _start_folder_worker(self, action: str, value: str) -> None:
-        if self.busy or self.folderSharingBusy or self.destroying or not self.ready:
-            return
-        self._folder_sharing_busy = True
-        self._folder_sharing_error = False
-        self._folder_sharing_message = "Updating Fedora folder access…"
-        self.folderSharingChanged.emit()
-        self._folder_worker = SharedFolderWorker(action, value, parent=self)
-        self._folder_worker.progress.connect(self._set_folder_progress)
-        self._folder_worker.succeeded.connect(self._folder_share_succeeded)
-        self._folder_worker.failed.connect(self._folder_share_failed)
-        self._folder_worker.finished.connect(self._folder_worker_finished)
-        self._folder_worker.start()
-
-    @Slot(str)
-    def _set_folder_progress(self, message: str) -> None:
-        self._folder_sharing_message = message
-        self.folderSharingChanged.emit()
-
-    @Slot(object)
-    def _folder_share_succeeded(self, folders: list[dict[str, str]]) -> None:
-        self._shared_folders = folders
-        self._folder_sharing_error = False
-        self._folder_sharing_message = ""
-        self.sharedFoldersChanged.emit()
-        self.folderSharingChanged.emit()
-        self.refreshStatus()
-
-    @Slot(str)
-    def _folder_share_failed(self, message: str) -> None:
-        self._folder_sharing_error = True
-        self._folder_sharing_message = message
-        self.folderSharingChanged.emit()
-        self.refreshStatus()
-
-    @Slot()
-    def _folder_worker_finished(self) -> None:
-        self._folder_sharing_busy = False
-        self._folder_worker = None
-        self.folderSharingChanged.emit()
-
-    @Slot()
-    def _worker_finished(self) -> None:
-        self._busy = False
-        self.stateChanged.emit()
 
     @Slot(str)
     def _set_progress(self, message: str) -> None:
         self._progress = message
-        title = self._title_for_progress(message.lower())
-        if title and title != self._progress_title:
-            self._progress_title = title
-            self._progress_percent = -1
-
-        # Subprocess output percentages describe individual operations (for
-        # example, one image layer), not completion of the current setup step.
-        # Keep the indicator indeterminate until the step itself advances.
-        self._progress_percent = -1
         self.progressChanged.emit()
 
-    @staticmethod
-    def _title_for_progress(message: str) -> str:
-        steps = (
-            ("requesting one-time permission", "Preparing rootless containers"),
-            ("checking your rootless container id mappings", "Preparing your account"),
-            ("downloading the cubelinux runtime image", "Downloading cubelinux Runtime"),
-            ("checking the cubelinux runtime image", "Checking cubelinux Runtime"),
-            ("extracting the cubelinux runtime image", "Extracting cubelinux Runtime"),
-            ("starting fedora for first-time setup", "Starting cubelinux Runtime"),
-            ("connecting fedora to the network", "Connecting Fedora to the network"),
-            ("preparing your fedora user and network", "Preparing your Fedora account"),
-            ("sharing your home folder", "Sharing your home folder"),
-            ("connecting fedora to your desktop session", "Connecting Fedora to your desktop"),
-            ("restarting fedora", "Restarting Fedora"),
-            ("updating fedora's container settings", "Updating container settings"),
-            ("destroying the fedora container", "Destroying cubelinux Runtime"),
-            ("fedora Linux Subsystem is ready", "Setup complete"),
-        )
-        for marker, title in steps:
-            if marker in message:
-                return title
-        return ""
-
-    @Slot()
-    def _setup_succeeded(self) -> None:
-        self._progress = "Linux Subsystem is ready."
-        self._progress_title = "Setup complete"
-        self._progress_percent = 100
+    @Slot(str, object)
+    def _succeeded(self, operation: str, result: object) -> None:
+        messages = {
+            "setup": "Your private VM storage is ready. The Fedora guest image is already on this device.",
+            "start": "The virtual machine is running.",
+            "stop": "The virtual machine has stopped.",
+            "terminal": "Konsole opened for the guest terminal.",
+            "reset": "A new VM was created from the guest image included with this cubelinux version.",
+            "apps": "Installed guest applications are ready to open.",
+            "launch-app": str(result or "Guest app launched."),
+            "share-files": str(result or "Files copied to the guest."),
+        }
+        self._progress = messages[operation]
+        if operation == "apps":
+            self._apps = list(result) if isinstance(result, list) else []
+            self._apps_status = (
+                f"{len(self._apps)} installed application(s)."
+                if self._apps
+                else "No launchable desktop applications are installed in the guest yet."
+            )
+            self._apps_loaded = True
+        self._progress_title = "Setup complete" if operation == "setup" else ""
+        self._progress_percent = 100 if operation == "setup" else -1
+        self._vm_status = vm_backend.status()
+        if operation in {"start", "stop", "reset"}:
+            self._apps = []
+            self._apps_loaded = False
+            self._apps_status = (
+                "Loading installed guest applications..."
+                if self._vm_status == "running"
+                else "Start the guest to discover and open its installed apps."
+            )
         self.progressChanged.emit()
-        self.refreshStatus()
         self.stateChanged.emit()
 
     @Slot(str)
-    def _setup_failed(self, message: str) -> None:
+    def _failed(self, message: str) -> None:
         self._progress = message
-        self._progress_title = "Setup failed"
+        self._progress_title = "Setup failed" if self._worker and self._worker.operation == "setup" else "Operation failed"
+        if self._worker and self._worker.operation == "apps":
+            self._apps_status = message
+            self._apps_loaded = True
         self._progress_percent = -1
+        self._vm_status = vm_backend.status()
         self.progressChanged.emit()
         self.stateChanged.emit()
 
     @Slot()
-    def _destroy_succeeded(self) -> None:
-        self._destroying = False
-        self._progress = ""
-        self._progress_title = "Environment destroyed"
-        self._progress_percent = -1
-        self.progressChanged.emit()
-        self.refreshStatus()
+    def _finished(self) -> None:
+        self._busy = False
+        self._worker = None
         self.stateChanged.emit()
-
-    @Slot(str)
-    def _destroy_failed(self, message: str) -> None:
-        self._destroying = False
-        self._progress = message
-        self._progress_title = "Destroy failed"
-        self._progress_percent = -1
-        self.progressChanged.emit()
-        self.refreshStatus()
-        self.stateChanged.emit()
-
-    @Slot()
-    def openShell(self) -> None:
-        if not self.busy and not self.folderSharingBusy and not self.destroying:
-            QProcess.startDetached("konsole", ["--profile", "Subsystem"])

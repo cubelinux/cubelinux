@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Linux Subsystem
-Comment=Set up and open your cubelinux Fedora environment
+Comment=Start a local Fedora virtual machine and open its terminal
 Exec=cubelinux-subsystem
 Icon=utilities-terminal
 Terminal=false

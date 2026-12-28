@@ -21,6 +21,10 @@ PACKAGE_RE = re.compile(r"[A-Za-z0-9_.+-]+\Z")
 COMPONENT_RE = re.compile(r"[a-z][a-z0-9-]*\Z")
 SERVICE_RE = re.compile(r"[A-Za-z0-9_.@:-]+\Z")
 MAX_COMPONENT_DOWNLOAD_SIZE = 5_000_000
+SUBSYSTEM_RUNTIME_REPOSITORY = "ghcr.io/cubelinux/cubelinux-subsystem-runtime"
+SUBSYSTEM_RUNTIME_REF_RE = re.compile(
+    rf"{re.escape(SUBSYSTEM_RUNTIME_REPOSITORY)}:[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}}\Z"
+)
 
 
 def fail(message: str) -> None:
@@ -33,6 +37,21 @@ def validate_package_list(value: object, label: str) -> list[str]:
     ):
         fail(f"{label} must be a list of valid package names")
     return value
+
+
+def validate_subsystem_runtime(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        fail("subsystem_runtime must be a table")
+    image_ref = value.get("image_ref")
+    architecture = value.get("architecture")
+    if not isinstance(image_ref, str) or not SUBSYSTEM_RUNTIME_REF_RE.fullmatch(image_ref):
+        fail("subsystem_runtime.image_ref must use a tag from the cubelinux runtime repository")
+    if architecture != "amd64":
+        fail("subsystem_runtime.architecture must be amd64 until another guest disk is supported")
+    return {
+        "image_ref": image_ref,
+        "architecture": architecture,
+    }
 
 
 def safe_destination(value: object, component_id: str) -> PurePosixPath:
@@ -230,6 +249,7 @@ def main() -> None:
     base_image = config.get("base_image")
     if not isinstance(base_image, str) or not re.fullmatch(r"[A-Za-z0-9./:_-]+", base_image):
         fail("base_image must be a valid image reference")
+    subsystem_runtime = validate_subsystem_runtime(config.get("subsystem_runtime"))
 
     package_config = config.get("packages", {})
     if not isinstance(package_config, dict):
@@ -273,10 +293,14 @@ def main() -> None:
         with open(github_output, "a", encoding="utf-8") as output:
             output.write(f"base_image={base_image}\n")
             output.write(f"packages={' '.join(dict.fromkeys(packages))}\n")
+            output.write(f"subsystem_image_ref={subsystem_runtime['image_ref']}\n")
+            output.write(f"subsystem_architecture={subsystem_runtime['architecture']}\n")
     else:
         print(
             f"Prepared {len(config.get('components', []))} components; "
-            f"packages: {' '.join(dict.fromkeys(packages))}"
+            f"packages: {' '.join(dict.fromkeys(packages))}; "
+            f"Subsystem guest: {subsystem_runtime['image_ref']} "
+            f"({subsystem_runtime['architecture']})"
         )
 
 

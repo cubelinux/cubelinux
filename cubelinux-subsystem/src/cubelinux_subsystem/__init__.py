@@ -1,1 +1,1 @@
-"""KDE setup UI for the cubelinux Linux Subsystem LXC environment."""
+"""KDE interface for the cubelinux Subsystem QEMU virtual machine."""

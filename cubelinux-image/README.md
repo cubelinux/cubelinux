@@ -23,14 +23,13 @@ profiles. KDE Kiosk disables shell access and Run Command, locks desktop
 customization, and restricts user-defined application
 launchers and autostart entries. Patched KIO blocks launching executable files
 and user-created desktop launchers. Dolphin's terminal actions stay unavailable
-while shell access is disabled. A dedicated Konsole launcher opens the locked
-Fedora Linux Subsystem profile; KDE hides Konsole's stock launcher, and the image
-adds no separate host-shell profile. These are exploratory desktop
+while shell access is disabled. The Subsystem app opens a terminal into a
+locally bundled Fedora QEMU virtual machine. These are exploratory desktop
 restrictions, not an operating-system security boundary.
 
-Linux Subsystem provides a separate Fedora environment for running command-line
-tools. It is under active development while its unprivileged container setup
-and networking are completed.
+Linux Subsystem provides persistent guest storage and terminal access to that
+Fedora virtual machine. The guest QCOW2 is included in the cubelinux image so
+first setup works without downloading a VM template.
 
 ## System foundation
 
@@ -55,7 +54,7 @@ cubelinux/
 |   |-- Containerfile
 |   `-- README.md
 |-- cubelinux-updater/                 # Python/PySide6 updater, QML, and component.toml
-`-- cubelinux-subsystem/                  # Python/PySide6 Linux Subsystem and component.toml
+`-- cubelinux-subsystem/                  # Python/PySide6 QEMU VM manager and component.toml
 ```
 
 ### What belongs where
@@ -73,8 +72,8 @@ cubelinux/
   `kdeglobals`.
 - **`cubelinux-updater/component.toml`** and **`cubelinux-subsystem/component.toml`**
   describe each app's image contribution:
-  packages it needs, systemd services to enable, and files to install with
-  their source path, destination, and mode. Components can also declare
+  packages it needs and files to install with their source path, destination,
+  and mode. Components can also declare
   HTTPS downloads for assets that should only enter the image during builds.
   Keep each app's code and local assets in its own top-level folder.
 - **`cubelinux-image/Containerfile`** contains shared image build operations.
@@ -82,6 +81,9 @@ cubelinux/
   The updater and Linux Subsystem are installed from their component manifests;
   their Python modules and launchers are staged directly into the image. The
   Qt runtime is declared as an image package and no app compiler stage is used.
+  The build stages and verifies the Subsystem guest QCOW2 selected by its
+  configured runtime tag before this
+  Containerfile copies the prepared root filesystem into the image.
   It also builds the installed KF6 KIO subpackages from the matching Fedora
   source RPM with the cubelinux kiosk
   launch policy patch in an intermediate stage, then installs those patched
@@ -132,13 +134,17 @@ python3 -m unittest discover -s tests -v
 ```
 
 They cover component file and asset staging, executable modes, optional
-component omission, safe destinations, distro `os-release` replacement, and
-logo rasterization at launcher and About page sizes. These are fast unit tests
-that use temporary files.
+component omission, safe destinations, distro `os-release` replacement, logo
+rasterization, and the Subsystem guest image metadata and checksum.
+These are fast unit tests that use temporary files.
 
-The GitHub image workflow verifies the completed filesystem during the
-BuildKit build, then rechunks the image by RPM content before publishing the
-final OCI image to GHCR. For successful pushes and manual runs, a dependent
+The GitHub image workflow builds the configured Subsystem runtime tag into a QCOW2,
+checks its source revision label, format, and architecture, and records its
+resolved OCI digest, source commit, disk SHA-256, disk sizes, and `cloud-init` and `systemd`
+package versions with the disk. The completed root filesystem
+verifier checks that guest disk before the BuildKit image build. The workflow
+then rechunks the host image by
+RPM content before publishing the final OCI image to GHCR. For successful pushes and manual runs, a dependent
 job uses Fedora Image Builder to create a generic RAW disk image and converts
 it to a dynamically allocated VHDX. It compresses both disks with Zstandard
 and uploads them as separate commit-named `cubelinux-raw-*` and
@@ -159,9 +165,9 @@ when another package changes. The published layers use standard OCI zstd
 compression; the workflow does not enable the separate `zstd:chunked` format,
 which is not currently supported by every bootc storage backend. The workflow
 checks
-`/usr/lib/os-release`, the configured logo, KDE's distro settings, and all
-staged component files against the build inputs. The image is never started,
-so its desktop services do not run during verification.
+`/usr/lib/os-release`, the configured logo, KDE's distro settings, all staged
+component files, and the bundled Subsystem guest disk against the build inputs.
+The image is never started, so its desktop services do not run during verification.
 
 For the KF6 KIO kiosk patch, the image build downloads the source RPM matching
 the KIO package installed in its build stage. Before producing patched RPMs,

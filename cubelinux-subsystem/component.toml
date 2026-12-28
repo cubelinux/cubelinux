@@ -1,16 +1,16 @@
 id = "subsystem"
 packages = [
-  "jq",
+  "cloud-utils-cloud-localds",
+  "edk2-ovmf",
   "konsole",
-  "lxc",
-  "lxc-templates",
+  "qemu-img",
+  "qemu-kvm-core",
+  "qemu-device-display-virtio-gpu-pci",
+  "qemu-device-display-virtio-gpu-pci-gl",
+  "qemu-ui-egl-headless",
   "qt6-qtsvg",
-  "shadow-utils",
-  "slirp4netns",
-  "skopeo",
-  "umoci",
+  "waypipe",
 ]
-services = ["usr-local-share-applications-cubelinux.mount"]
 
 [[files]]
 source = "src/cubelinux_subsystem"
@@ -28,61 +28,9 @@ destination = "/usr/bin/cubelinux-subsystem"
 mode = "0755"
 
 [[files]]
-source = "bin/cubelinux-subsystem-host-setup"
-destination = "/usr/libexec/cubelinux-subsystem-host-setup"
-mode = "0755"
-
-[[files]]
-source = "bin/cubelinux-subsystem-launcher-sync"
-destination = "/usr/libexec/cubelinux-subsystem-launcher-sync"
-mode = "0755"
-
-[[files]]
-source = "data/usr-local-share-applications-cubelinux.mount"
-destination = "/usr/lib/systemd/system/usr-local-share-applications-cubelinux.mount"
-
-[[files]]
-source = "data/cubelinux-subsystem-launchers.tmpfiles.conf"
-destination = "/usr/lib/tmpfiles.d/cubelinux-subsystem-launchers.conf"
-
-[[files]]
-source = "data/launcher-directory.keep"
-destination = "/usr/local/share/applications/cubelinux/.keep"
-
-[[files]]
-source = "bin/cubelinux-subsystem-useradd-hook"
-destination = "/etc/shadow-maint/useradd-post.d/80-cubelinux-subsystem"
-mode = "0755"
-
-[[files]]
 source = "data/org.cubelinux.Subsystem.desktop"
 destination = "/usr/share/applications/org.cubelinux.Subsystem.desktop"
 
 [[files]]
 source = "data/org.cubelinux.SubsystemTerminal.desktop"
 destination = "/usr/share/applications/org.cubelinux.SubsystemTerminal.desktop"
-
-[[files]]
-source = "data/org.cubelinux.SubsystemAppDiscovery.desktop"
-destination = "/etc/xdg/autostart/org.cubelinux.SubsystemAppDiscovery.desktop"
-
-[[files]]
-source = "data/lxc-net-disabled.conf"
-destination = "/usr/lib/systemd/system/lxc-net.service.d/90-cubelinux-subsystem.conf"
-mode = "0644"
-
-[[files]]
-source = "data/Subsystem.profile"
-destination = "/usr/share/konsole/Subsystem.profile"
-
-[[files]]
-source = "data/konsolerc"
-destination = "/etc/xdg/konsolerc"
-
-[[files]]
-source = "data/org.cubelinux.Subsystem.LxcSetup.policy"
-destination = "/usr/share/polkit-1/actions/org.cubelinux.Subsystem.LxcSetup.policy"
-
-[[files]]
-source = "data/org.cubelinux.Subsystem.LauncherSync.policy"
-destination = "/usr/share/polkit-1/actions/org.cubelinux.Subsystem.LauncherSync.policy"

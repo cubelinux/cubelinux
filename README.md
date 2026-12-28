@@ -40,16 +40,17 @@ includes Dolphin for file management. KDE Kiosk disables shell access and Run
 Command, locks desktop customization, and restricts user-defined application
 launchers and autostart entries. Patched KIO blocks launching executable files
 and user-created desktop launchers. Dolphin's terminal actions stay unavailable
-while shell access is disabled. A dedicated Konsole launcher opens the locked
-Fedora Linux Subsystem profile; KDE hides Konsole's stock launcher, and the image
-adds no separate host-shell profile. These settings guide the desktop
+while shell access is disabled. The Subsystem app opens a terminal into a
+locally bundled Fedora QEMU virtual machine. These settings guide the desktop
 interface; they do not confine commands run by an allowed application.
 
 The system includes an updater for checking and downloading cubelinux image
 updates. When an update is ready, restart to complete the installation.
 
-Linux Subsystem provides a separate Fedora environment for running command-line
-tools and graphical applications.
+Linux Subsystem runs Fedora as a local QEMU virtual machine. Its read-only guest
+template is bundled in the cubelinux image; first setup creates persistent
+per-user VM storage without downloading a template. The first implementation
+provides VM lifecycle controls and terminal access.
 
 ## Published system image
 
@@ -84,9 +85,9 @@ cubelinux/
 ```
 
 The GitHub Actions image workflow runs when any of these project folders
-changes. It stages updater and Subsystem files from the local component folders,
-builds and verifies the image, rechunks it by RPM content, and publishes the
-final OCI image to GHCR. On successful pushes and manual runs, a dependent job
+changes. It builds the pinned Subsystem runtime into a QCOW2, stages that guest
+image in the host filesystem, builds and verifies the cubelinux image, rechunks
+it by RPM content, and publishes the final OCI image to GHCR. On successful pushes and manual runs, a dependent job
 uses Fedora Image Builder to create a RAW disk image and converts it to a
 dynamic VHDX for Hyper-V. Both disks, checksums, and build metadata are uploaded
 as a commit-named GitHub Actions artifact retained for 90 days.

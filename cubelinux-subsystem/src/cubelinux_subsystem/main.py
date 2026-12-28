@@ -1,49 +1,25 @@
-"""Launch Linux Subsystem or operate its Fedora LXC environment."""
+"""Launch and manage cubelinux Subsystem's local QEMU VM."""
 
 import argparse
 import json
 import os
 import platform
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import PySide6
-from PySide6.QtCore import (
-    QLockFile,
-    QStandardPaths,
-    QUrl,
-    __version__ as qt_build_version,
-    qVersion,
-)
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtCore import QUrl, __version__ as qt_build_version, qVersion
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication
 
+from . import vm_backend
 from .controller import SetupController
-from .lxc_backend import (
-    SubsystemError,
-    enter,
-    install_runtime_autostart,
-    install_shutdown_hook,
-    is_initialized,
-    start_runtime,
-    status,
-    stop,
-)
-from .lxc_apps import launch_app
-from .lxc_setup import initialize
-from .app_discovery import watch_apps
 from .version import __version__
-
-_USER_ID = os.getuid() if hasattr(os, "getuid") else os.getpid()
-_SERVER_NAME = f"cubelinux-subsystem-setup-{_USER_ID}"
 
 
 def _about_components_json() -> str:
-    """Return installed framework and host versions for the About page."""
     try:
         os_release = platform.freedesktop_os_release()
     except (AttributeError, OSError):
@@ -65,33 +41,29 @@ def _about_components_json() -> str:
     components = [
         {
             "name": "PySide6",
-            "description": "Qt for Python binding",
+            "description": "Qt for Python",
             "version": PySide6.__version__,
         },
         {
             "name": "Qt (build)",
-            "description": "Qt version used to build PySide6",
+            "description": "Qt version used by PySide6",
             "version": qt_build_version,
         },
-        {
-            "name": "Qt (runtime)",
-            "description": "Qt library version in use",
-            "version": qVersion(),
-        },
+        {"name": "Qt (runtime)", "description": "Qt libraries", "version": qVersion()},
         {
             "name": "KDE Frameworks (Kirigami)",
-            "description": "Installed Kirigami package",
+            "description": "Kirigami package",
             "version": package_version("kf6-kirigami"),
         },
         {
-            "name": "KDE Plasma",
-            "description": "Installed Plasma workspace package",
-            "version": package_version("plasma-workspace"),
+            "name": "QEMU",
+            "description": "Local virtual machine monitor",
+            "version": package_version("qemu-kvm-core"),
         },
         {
-            "name": "Python",
-            "description": "Python runtime",
-            "version": platform.python_version(),
+            "name": "Waypipe",
+            "description": "Wayland guest-window forwarding",
+            "version": package_version("waypipe"),
         },
         {
             "name": "Operating system",
@@ -99,153 +71,40 @@ def _about_components_json() -> str:
             "version": os_release.get("VERSION_ID", ""),
         },
         {"name": "Kernel", "description": "Linux kernel", "version": platform.release()},
-        {
-            "name": "Architecture",
-            "description": "System architecture",
-            "version": platform.machine(),
-        },
+        {"name": "Architecture", "description": "System architecture", "version": platform.machine()},
     ]
-    available_components = [component for component in components if component["version"]]
-    return json.dumps(available_components, ensure_ascii=False)
-
-
-def _notify_existing_setup(timeout_ms: int = 100) -> bool:
-    socket = QLocalSocket()
-    socket.connectToServer(_SERVER_NAME)
-    if not socket.waitForConnected(timeout_ms):
-        return False
-    socket.write(b"show\n")
-    socket.flush()
-    socket.waitForBytesWritten(timeout_ms)
-    return True
-
-
-def _request_setup_status(timeout_ms: int = 3000) -> str | None:
-    socket = QLocalSocket()
-    socket.connectToServer(_SERVER_NAME)
-    if not socket.waitForConnected(timeout_ms):
-        return None
-    socket.write(b"activate-if-busy\n")
-    socket.flush()
-    if not socket.waitForReadyRead(timeout_ms):
-        return None
-    return bytes(socket.readAll()).decode("ascii", errors="replace").strip()
-
-
-def _claim_setup_instance(lock: QLockFile) -> bool:
-    if lock.tryLock(0):
-        return True
-
-    # The owner may still be creating its local server. Keep checking for it
-    # while also taking over if that process exits during startup.
-    for _ in range(20):
-        if _notify_existing_setup():
-            return False
-        if lock.tryLock(0):
-            return True
-        if lock.error() != QLockFile.LockFailedError:
-            raise OSError(f"could not create the setup window lock: {lock.error()}")
-    return False
-
-
-def _launch_detached(command: list[str]) -> None:
-    try:
-        subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError as error:
-        raise SubsystemError(f"Could not start {command[0]}: {error}") from error
-
-
-def _open_terminal() -> None:
-    if not is_initialized():
-        executable = shutil.which("cubelinux-subsystem")
-        command = (
-            [executable]
-            if executable
-            else [sys.executable, "-m", "cubelinux_subsystem.main"]
-        )
-    else:
-        executable = shutil.which("konsole")
-        if not executable:
-            raise SubsystemError("Konsole is not installed on this system.")
-        command = [executable, "--profile", "Subsystem"]
-    _launch_detached(command)
+    return json.dumps([item for item in components if item["version"]], ensure_ascii=False)
 
 
 def _run_command(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="cubelinux-subsystem")
     parser.add_argument(
         "command",
-        choices=(
-            "init",
-            "start",
-            "enter",
-            "open-terminal",
-            "stop",
-            "status",
-            "activate-if-busy",
-            "watch-apps",
-            "launch-app",
-        ),
+        choices=("init", "start", "stop", "status", "open-terminal", "connect"),
     )
-    parser.add_argument("app", nargs="?")
-    parser.add_argument("files", nargs="*")
     parsed = parser.parse_args(arguments)
     try:
         if parsed.command == "init":
-            initialize()
-            return 0
-        if parsed.command == "start":
-            start_runtime()
-            return 0
-        if parsed.command == "enter":
-            return enter()
-        if parsed.command == "open-terminal":
-            _open_terminal()
-            return 0
-        if parsed.command == "stop":
-            stop()
-            return 0
-        if parsed.command == "activate-if-busy":
-            return 0 if _request_setup_status() == "busy" else 1
-        if parsed.command == "watch-apps":
-            watch_apps()
-            return 0
-        if parsed.command == "launch-app":
-            if not parsed.app:
-                parser.error("launch-app requires a Fedora desktop file path")
-            return launch_app(parsed.app, parsed.files)
-        print(status())
+            vm_backend.initialize(print)
+        elif parsed.command == "start":
+            vm_backend.start(print)
+        elif parsed.command == "stop":
+            vm_backend.stop()
+        elif parsed.command == "open-terminal":
+            vm_backend.open_terminal()
+        elif parsed.command == "connect":
+            return vm_backend.connect()
+        else:
+            print(vm_backend.status())
         return 0
-    except (SubsystemError, OSError) as error:
+    except (vm_backend.SubsystemError, OSError, ValueError) as error:
         print(f"cubelinux-subsystem: {error}", file=sys.stderr)
         return 1
 
 
 def main() -> int:
-    if is_initialized():
-        try:
-            install_runtime_autostart()
-        except SubsystemError as error:
-            print(f"cubelinux-subsystem: {error}", file=sys.stderr)
-
     if len(sys.argv) > 1:
-        if sys.argv[1] not in ("watch-apps", "launch-app"):
-            try:
-                install_shutdown_hook()
-            except SubsystemError as error:
-                print(f"cubelinux-subsystem: {error}", file=sys.stderr)
         return _run_command(sys.argv[1:])
-
-    try:
-        install_shutdown_hook()
-    except SubsystemError as error:
-        print(f"cubelinux-subsystem: {error}", file=sys.stderr)
 
     if not os.environ.get("QT_QUICK_CONTROLS_STYLE"):
         QQuickStyle.setStyle("org.kde.desktop")
@@ -253,28 +112,6 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("cubelinux-subsystem")
     app.setOrganizationName("cubelinux")
-    app.setQuitOnLastWindowClosed(False)
-
-    runtime_dir = QStandardPaths.writableLocation(QStandardPaths.RuntimeLocation)
-    lock_path = Path(runtime_dir or QStandardPaths.writableLocation(QStandardPaths.TempLocation))
-    lock = QLockFile(str(lock_path / f"{_SERVER_NAME}.lock"))
-    lock.setStaleLockTime(0)
-    try:
-        owns_instance = _claim_setup_instance(lock)
-    except OSError as error:
-        print(f"cubelinux-subsystem: {error}", file=sys.stderr)
-        return 1
-    if not owns_instance:
-        return 0
-
-    # Only the process holding the per-user lock may remove a stale socket or
-    # start the setup server.
-    QLocalServer.removeServer(_SERVER_NAME)
-    server = QLocalServer()
-    if not server.listen(_SERVER_NAME):
-        print(f"cubelinux-subsystem: could not create the setup window socket: {server.errorString()}", file=sys.stderr)
-        return 1
-
     controller = SetupController()
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("setupController", controller)
@@ -284,44 +121,6 @@ def main() -> int:
     engine.load(QUrl.fromLocalFile(str(qml_file)))
     if not engine.rootObjects():
         return 1
-
-    window = engine.rootObjects()[0]
-
-    def activate_window() -> None:
-        window.setProperty("closeAfterSetup", False)
-        window.showNormal()
-        window.raise_()
-        window.requestActivate()
-
-    def handle_request(connection) -> None:
-        if not connection.canReadLine():
-            return
-        request = bytes(connection.readLine()).decode("ascii", errors="replace").strip()
-        if request == "show":
-            activate_window()
-            response = "shown"
-        elif request == "activate-if-busy":
-            if controller.busy:
-                activate_window()
-                response = "busy"
-            else:
-                response = "idle"
-        else:
-            response = "unknown"
-        connection.write(f"{response}\n".encode("ascii"))
-        connection.flush()
-        connection.disconnectFromServer()
-
-    def handle_activation() -> None:
-        while server.hasPendingConnections():
-            connection = server.nextPendingConnection()
-            connection.disconnected.connect(connection.deleteLater)
-            connection.readyRead.connect(lambda client=connection: handle_request(client))
-            if connection.canReadLine():
-                handle_request(connection)
-
-    server.newConnection.connect(handle_activation)
-    handle_activation()
     return app.exec()
 
 

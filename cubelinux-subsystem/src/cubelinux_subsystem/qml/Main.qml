@@ -7,39 +7,11 @@ Kirigami.ApplicationWindow {
     id: root
 
     title: qsTr("Linux Subsystem")
-    width: 920
-    height: 700
-    minimumWidth: 760
-    minimumHeight: 600
+    width: 860
+    height: 680
+    minimumWidth: 680
+    minimumHeight: 540
     visible: true
-    property bool closeAfterSetup: false
-    property string selectedEnvironmentId: "subsystem"
-    property string selectedEnvironmentName: qsTr("cubelinux Runtime")
-
-    Timer {
-        id: setupCompletionTimer
-        interval: 1100
-        repeat: false
-        onTriggered: {
-            if (setupController.setupComplete && !root.closeAfterSetup) {
-                root.pageStack.layers.clear()
-            }
-        }
-    }
-
-    pageStack.globalToolBar.showNavigationButtons: setupController.busy
-        || root.pageStack.layers.busy ? 0
-        : Kirigami.ApplicationHeaderStyle.ShowBackButton
-
-    onClosing: function(close) {
-        if (setupController.busy || setupController.folderSharingBusy) {
-            close.accepted = false
-            closeAfterSetup = true
-            root.hide()
-        } else {
-            Qt.callLater(Qt.quit)
-        }
-    }
 
     Component {
         id: aboutPage
@@ -47,7 +19,7 @@ Kirigami.ApplicationWindow {
         AboutApplicationPage {
             applicationName: qsTr("Linux Subsystem")
             productName: qsTr("Linux Subsystem")
-            description: qsTr("Manage your cubelinux Runtime environment, powered by Fedora Linux.")
+            description: qsTr("A local Fedora virtual machine, ready to use offline.")
             version: softwareVersion
             homepage: "https://cubelinux.github.io"
             bugAddress: "https://github.com/cubelinux/cubelinux/issues"
@@ -56,144 +28,50 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Component {
-        id: environmentSettingsPage
-
-        EnvironmentSettingsPage {
-            controller: setupController
-            environmentId: root.selectedEnvironmentId
-            environmentName: root.selectedEnvironmentName
-            onReturnToWorkspaceRequested: root.pageStack.pop()
-            onAboutRequested: root.pageStack.layers.push(aboutPage)
-        }
-    }
-
-    Component {
-        id: setupProgressPage
-
-        SetupProgressPage {
-            controller: setupController
-            onRetryRequested: setupController.setup()
-            onReturnToOverviewRequested: root.pageStack.layers.clear()
-            onAboutRequested: root.pageStack.layers.push(aboutPage)
-        }
-    }
-
-    Component {
-        id: setupConfirmPage
-
-        SetupConfirmPage {
-            controller: setupController
-            navigationBusy: root.pageStack.layers.busy
-            onSetupRequested: {
-                if (!root.pageStack.layers.busy
-                        && !setupController.busy
-                        && !setupController.ready
-                        && setupController.connectivityStatus === "online") {
-                    root.pageStack.layers.push(setupProgressPage)
-                    setupController.setup()
-                }
-            }
-            onAboutRequested: root.pageStack.layers.push(aboutPage)
-        }
-    }
-
-    Connections {
-        target: setupController
-        function onStateChanged() {
-            if (setupController.ready && setupController.setupComplete) {
-                setupCompletionTimer.start()
-            }
-            root.finishDeferredClose()
-        }
-        function onFolderSharingChanged() {
-            root.finishDeferredClose()
-        }
-    }
-
-    function finishDeferredClose() {
-        if (!closeAfterSetup || setupController.busy || setupController.folderSharingBusy) {
-            return
-        }
-        closeAfterSetup = false
-        if (setupController.setupFailed || setupController.destroyFailed) {
-            root.showNormal()
-            root.raise()
-            root.requestActivate()
-        } else {
-            Qt.callLater(Qt.quit)
-        }
-    }
+    pageStack.globalToolBar.showNavigationButtons: Kirigami.ApplicationHeaderStyle.ShowBackButton
 
     pageStack.initialPage: Kirigami.Page {
         id: homePage
-        title: setupController.ready ? qsTr("Linux environments") : qsTr("Set up Linux")
-        padding: 0
+        title: setupController.ready ? qsTr("Linux Subsystem") : qsTr("Set up Linux")
+        padding: Kirigami.Units.largeSpacing
 
         actions: [
             Kirigami.Action {
-                text: qsTr("Next")
-                icon.name: "go-next"
-                visible: !setupController.ready
-                enabled: !setupController.busy && !root.pageStack.layers.busy
-                onTriggered: {
-                    if (!setupController.ready
-                            && !root.pageStack.layers.busy) {
-                        root.pageStack.layers.push(setupConfirmPage)
-                    }
-                }
-            },
-            Kirigami.Action {
-                text: qsTr("Menu")
-                icon.name: "application-menu"
-                children: [
-                    Kirigami.Action {
-                        text: qsTr("About Linux Subsystem")
-                        icon.name: "help-about"
-                        onTriggered: root.pageStack.layers.push(aboutPage)
-                    }
-                ]
+                text: qsTr("About Linux Subsystem")
+                icon.name: "help-about"
+                onTriggered: root.pageStack.layers.push(aboutPage)
             }
         ]
 
         StackLayout {
             anchors.fill: parent
-            anchors.margins: Kirigami.Units.largeSpacing
             currentIndex: setupController.ready ? 1 : 0
 
             SetupWelcomePage {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                busy: setupController.busy
+                progress: setupController.progress
+                failed: setupController.setupFailed
+                onSetupRequested: setupController.setup()
             }
 
             WorkspacePage {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 controller: setupController
-                onDestroyRequested: function(environmentId) {
-                    root.selectedEnvironmentId = environmentId
-                    destroyDialog.open()
-                }
-                onSettingsRequested: function(environmentId, environmentName) {
-                    root.selectedEnvironmentId = environmentId
-                    root.selectedEnvironmentName = environmentName
-                    root.pageStack.push(environmentSettingsPage)
-                }
+                onStartRequested: setupController.startVm()
+                onStopRequested: setupController.stopVm()
+                onTerminalRequested: setupController.openTerminal()
+                onResetRequested: resetDialog.open()
             }
         }
 
-        Timer {
-            interval: 2500
-            repeat: true
-            running: setupController.ready
-            onTriggered: setupController.refreshStatus()
-        }
-
         Kirigami.Dialog {
-            id: destroyDialog
+            id: resetDialog
 
             modal: true
-            title: qsTr("Destroy cubelinux Runtime?")
+            title: qsTr("Recreate the Fedora VM?")
             width: Math.min(root.width - Kirigami.Units.largeSpacing * 2, 520)
             anchors.centerIn: parent
             padding: Kirigami.Units.largeSpacing
@@ -205,14 +83,14 @@ Kirigami.ApplicationWindow {
 
                 Controls.Label {
                     Layout.fillWidth: true
-                    text: qsTr("This permanently destroys cubelinux Runtime. It deletes installed apps, container settings, and files stored in the Fedora filesystem. Your shared cubelinux home folder will remain untouched. You can create a new environment later from this setup wizard. Creating it again downloads the current cubelinux Runtime image from GHCR and requires an internet connection. This cannot be undone.")
+                    text: qsTr("This removes the guest's installed apps, settings, and files, then creates a new VM from the guest image bundled with this cubelinux version. Files on the host are not deleted. This cannot be undone.")
                     wrapMode: Text.Wrap
                 }
 
                 Controls.CheckBox {
-                    id: destroyAcknowledged
+                    id: resetAcknowledged
                     Layout.fillWidth: true
-                    text: qsTr("I understand this permanently destroys cubelinux Runtime.")
+                    text: qsTr("I understand this permanently deletes the guest's data.")
                 }
             }
 
@@ -220,24 +98,28 @@ Kirigami.ApplicationWindow {
                 Kirigami.Action {
                     text: qsTr("Cancel")
                     icon.name: "dialog-cancel"
-                    onTriggered: destroyDialog.close()
+                    onTriggered: resetDialog.close()
                 },
-
                 Kirigami.Action {
-                    text: qsTr("Destroy environment")
-                    icon.name: "edit-delete"
-                    enabled: destroyAcknowledged.checked && !setupController.busy
+                    text: qsTr("Recreate VM")
+                    icon.name: "view-refresh"
+                    enabled: resetAcknowledged.checked && !setupController.busy
                     onTriggered: {
-                        destroyAcknowledged.checked = false
-                        setupController.destroyContainer()
-                        destroyDialog.close()
+                        resetAcknowledged.checked = false
+                        setupController.resetVm()
+                        resetDialog.close()
                     }
                 }
             ]
 
-            onClosed: destroyAcknowledged.checked = false
+            onClosed: resetAcknowledged.checked = false
         }
 
-        Component.onCompleted: setupController.refreshStatus()
+        Timer {
+            interval: 1500
+            repeat: true
+            running: true
+            onTriggered: setupController.refreshStatus()
+        }
     }
 }

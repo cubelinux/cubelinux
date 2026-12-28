@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Konsole (Fedora Linux Subsystem)
+Name=cubelinux Subsystem Terminal
 GenericName=Terminal Emulator
-Comment=Open the Fedora Linux Subsystem in Konsole
+Comment=Open a terminal in the cubelinux Fedora virtual machine
 Exec=cubelinux-subsystem open-terminal
 TryExec=konsole
 Icon=utilities-terminal

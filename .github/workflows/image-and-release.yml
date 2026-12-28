@@ -47,6 +47,12 @@ jobs:
         working-directory: cubelinux-image
         run: python -m unittest discover -s tests -v
 
+      - name: Run Subsystem VM backend unit tests
+        working-directory: cubelinux-subsystem
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
+
       - name: Set image name and tag
         id: image
         shell: bash
@@ -86,6 +92,119 @@ jobs:
         id: packages
         working-directory: cubelinux-image
         run: python3 scripts/prepare_image.py
+
+      - name: Build and stage the Subsystem guest QCOW2
+        env:
+          GUEST_IMAGE_REF: ${{ steps.packages.outputs.subsystem_image_ref }}
+          GUEST_ARCHITECTURE: ${{ steps.packages.outputs.subsystem_architecture }}
+          RUNTIME_REGISTRY_USERNAME: ${{ secrets.SUBSYSTEM_RUNTIME_READ_USERNAME }}
+          RUNTIME_REGISTRY_TOKEN: ${{ secrets.SUBSYSTEM_RUNTIME_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          guest_output="${RUNNER_TEMP}/cubelinux-subsystem-guest"
+          mkdir -p "$guest_output"
+          docker run --rm --privileged \
+            --mount type=volume,dst=/run/osbuild \
+            --mount type=volume,dst=/var/tmp \
+            --mount type=volume,dst=/var/lib/containers \
+            --volume "$guest_output:/disk-output" \
+            --env GUEST_IMAGE_REF \
+            --env GUEST_ARCHITECTURE \
+            --env RUNTIME_REGISTRY_USERNAME \
+            --env RUNTIME_REGISTRY_TOKEN \
+            fedora:44 bash -euc '
+              dnf -y install podman image-builder qemu-img fuse-overlayfs
+              mkdir -p /etc/containers/containers.conf.d
+              cat > /etc/containers/containers.conf.d/99-github-actions.conf <<EOF
+          [containers]
+          cgroups = "disabled"
+          EOF
+              cat > /etc/containers/storage.conf <<EOF
+          [storage]
+          driver = "overlay"
+
+          [storage.options.overlay]
+          mount_program = "/usr/bin/fuse-overlayfs"
+          EOF
+              export CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf
+              trap "df -h / /var/tmp /run/osbuild /var/lib/containers || true" EXIT
+              require_free_space() {
+                local minimum_bytes=$((8 * 1024 * 1024 * 1024))
+                local directory available
+                for directory in / /var/tmp /run/osbuild /var/lib/containers /disk-output; do
+                  available="$(df -B1 --output=avail "$directory" | tail -n 1 | tr -d '[:space:]')"
+                  if (( available < minimum_bytes )); then
+                    echo "Not enough free disk space in ${directory}: ${available} bytes available; need at least ${minimum_bytes} bytes for the guest image build." >&2
+                    exit 1
+                  fi
+                done
+              }
+              require_free_space
+              if [[ -n "${RUNTIME_REGISTRY_TOKEN}" ]]; then
+                printf "%s" "$RUNTIME_REGISTRY_TOKEN" | podman login ghcr.io \
+                  --username "$RUNTIME_REGISTRY_USERNAME" --password-stdin
+              fi
+              podman pull --platform "linux/${GUEST_ARCHITECTURE}" "$GUEST_IMAGE_REF"
+              require_free_space
+              actual_arch="$(podman image inspect --format "{{.Architecture}}" "$GUEST_IMAGE_REF")"
+              if [[ "$actual_arch" != "$GUEST_ARCHITECTURE" ]]; then
+                echo "Expected ${GUEST_ARCHITECTURE} guest image, found ${actual_arch}." >&2
+                exit 1
+              fi
+              actual_revision="$(podman image inspect --format "{{index .Labels \"org.opencontainers.image.revision\"}}" "$GUEST_IMAGE_REF")"
+              if [[ ! "$actual_revision" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "The pulled guest image has no valid org.opencontainers.image.revision label: ${actual_revision:-missing}." >&2
+                exit 1
+              fi
+              actual_digest="$(podman image inspect --format "{{.Digest}}" "$GUEST_IMAGE_REF")"
+              if [[ ! "$actual_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "Podman did not report a valid digest for ${GUEST_IMAGE_REF}: ${actual_digest:-missing}." >&2
+                exit 1
+              fi
+              printf "%s\n" "$actual_revision" > /disk-output/runtime-source-commit.txt
+              printf "%s\n" "$actual_digest" > /disk-output/runtime-image-digest.txt
+              podman run --rm --entrypoint rpm "$GUEST_IMAGE_REF" \
+                -q cloud-init systemd
+              if podman run --rm --entrypoint rpm "$GUEST_IMAGE_REF" \
+                  -q openssh-server >/dev/null 2>&1; then
+                echo "The guest image must use its local QEMU serial console, not an SSH server." >&2
+                exit 1
+              fi
+              podman run --rm --entrypoint rpm "$GUEST_IMAGE_REF" \
+                -q --qf '%{NAME}=%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+                cloud-init systemd | sort > /disk-output/package-versions.txt
+              image-builder build \
+                --output-dir /disk-output \
+                --output-name "cubelinux-subsystem-${actual_revision}" \
+                --bootc-ref "$GUEST_IMAGE_REF" \
+                --bootc-default-fs ext4 \
+                qcow2
+              mapfile -t images < <(find /disk-output -maxdepth 1 -type f -name "*.qcow2" -print)
+              if [[ "${#images[@]}" -ne 1 ]]; then
+                echo "Expected one guest QCOW2 image, found ${#images[@]}" >&2
+                exit 1
+              fi
+              target="/disk-output/cubelinux-subsystem-${actual_revision}.qcow2"
+              if [[ "${images[0]}" != "$target" ]]; then mv "${images[0]}" "$target"; fi
+              qemu-img check -f qcow2 "$target"
+              qemu-img info --output=json "$target" > /disk-output/qemu-info.json
+              chmod a+r "$target" /disk-output/qemu-info.json
+              podman image rm "$GUEST_IMAGE_REF"
+            '
+          guest_source_commit="$(cat "$guest_output/runtime-source-commit.txt")"
+          guest_image_digest="$(cat "$guest_output/runtime-image-digest.txt")"
+          python3 cubelinux-image/scripts/stage_subsystem_qcow2.py \
+            --qcow2 "$guest_output/cubelinux-subsystem-${guest_source_commit}.qcow2" \
+            --qemu-info "$guest_output/qemu-info.json" \
+            --rootfs cubelinux-image/.image-build/rootfs \
+            --image-ref "$GUEST_IMAGE_REF" \
+            --image-digest "$guest_image_digest" \
+            --source-commit "$guest_source_commit" \
+            --architecture "$GUEST_ARCHITECTURE" \
+            --package-versions "$guest_output/package-versions.txt"
+          rm -rf "$guest_output"
+          df -h /
 
       - name: Log in to GitHub Container Registry
         if: ${{ success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}

@@ -1,2 +1,0 @@
-#!/bin/sh
-exec /usr/libexec/cubelinux-subsystem-host-setup --useradd-post

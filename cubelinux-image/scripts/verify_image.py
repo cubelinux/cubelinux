@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import filecmp
+import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -40,9 +43,13 @@ PLASMA_SETUP_SESSION_WANTS = (
     "/usr/lib/systemd/user/default.target.wants/"
     "cubelinux-plasma-setup-hide-edit-mode.service"
 )
+SUBSYSTEM_IMAGES_ROOT = Path("usr/lib/cubelinux-subsystem/images")
+SUBSYSTEM_RUNTIME_REF_RE = re.compile(
+    r"ghcr\.io/cubelinux/cubelinux-subsystem-runtime:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z"
+)
 
 
-def copy_from_image(container: str, image_path: str, destination: Path) -> bytes:
+def copy_from_image(container: str, image_path: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         ["docker", "cp", f"{container}:{image_path}", str(destination)],
@@ -51,7 +58,14 @@ def copy_from_image(container: str, image_path: str, destination: Path) -> bytes
         stderr=subprocess.PIPE,
         text=True,
     )
-    return destination.read_bytes()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def verify_rootfs(rootfs: Path, distro_path: Path, component_root: Path) -> int:
@@ -129,7 +143,7 @@ def verify_rootfs(rootfs: Path, distro_path: Path, component_root: Path) -> int:
         actual_path = rootfs / relative
         if (
             not actual_path.is_file()
-            or actual_path.read_bytes() != expected_path.read_bytes()
+            or not filecmp.cmp(actual_path, expected_path, shallow=False)
         ):
             raise ValueError(f"image component file differs from staged file: {image_path}")
         if os.name != "nt":
@@ -138,19 +152,69 @@ def verify_rootfs(rootfs: Path, distro_path: Path, component_root: Path) -> int:
             if actual_mode != expected_mode:
                 raise ValueError(f"image component file has wrong mode: {image_path}")
 
+    verify_subsystem_guest_image(rootfs)
+
     return len(staged_files)
 
 
-def verify_subsystem_launchers(rootfs: Path, *, require_enabled: bool = True) -> None:
-    """Check the writable host application directory Subsystem uses for launchers."""
-    launcher_mount = "usr-local-share-applications-cubelinux.mount"
-    if not (rootfs / "usr/local/share/applications/cubelinux").is_dir():
-        raise ValueError("host image is missing the Subsystem launcher mount point")
-    if not (rootfs / f"usr/lib/systemd/system/{launcher_mount}").is_file():
-        raise ValueError("host image is missing the Subsystem launcher mount unit")
-    enabled_path = rootfs / f"etc/systemd/system/multi-user.target.wants/{launcher_mount}"
-    if require_enabled and not enabled_path.is_symlink():
-        raise ValueError("host image does not enable the Subsystem launcher mount unit")
+def verify_subsystem_guest_image(rootfs: Path) -> None:
+    images_root = rootfs / SUBSYSTEM_IMAGES_ROOT
+    current_path = images_root / "current.json"
+    if not current_path.is_file():
+        raise ValueError("image is missing the Subsystem guest image pointer")
+    try:
+        current = json.loads(current_path.read_text(encoding="utf-8"))
+        source_commit = current["source_commit"]
+        metadata_relative = Path(current["metadata_path"])
+        if (
+            not isinstance(source_commit, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", source_commit)
+            or metadata_relative.is_absolute()
+            or ".." in metadata_relative.parts
+        ):
+            raise ValueError("invalid current guest image pointer")
+        metadata_path = images_root / metadata_relative
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        image_relative = Path(metadata["image_path"])
+        image_digest = metadata["image_digest"]
+        image_ref = metadata["image_ref"]
+        expected_sha256 = metadata["sha256"]
+        if (
+            metadata_relative != Path(source_commit) / "metadata.json"
+            or metadata.get("source_commit") != source_commit
+            or metadata.get("architecture") != "amd64"
+            or metadata.get("format") != "qcow2"
+            or image_relative != Path(source_commit) / "base.qcow2"
+            or image_relative.is_absolute()
+            or ".." in image_relative.parts
+            or not isinstance(image_ref, str)
+            or not SUBSYSTEM_RUNTIME_REF_RE.fullmatch(image_ref)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest)
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
+            or not isinstance(metadata.get("virtual_size_bytes"), int)
+            or metadata["virtual_size_bytes"] <= 0
+            or not isinstance(metadata.get("allocated_size_bytes"), int)
+            or metadata["allocated_size_bytes"] <= 0
+            or not isinstance(metadata.get("package_versions"), dict)
+            or not all(
+                isinstance(name, str)
+                and isinstance(version, str)
+                and version
+                for name, version in metadata["package_versions"].items()
+            )
+            or not {"cloud-init", "systemd"}.issubset(metadata["package_versions"])
+        ):
+            raise ValueError("invalid Subsystem guest image metadata")
+        image_path = images_root / image_relative
+        if image_path.stat().st_size <= 0:
+            raise ValueError("Subsystem guest QCOW2 is empty")
+        digest = sha256_file(image_path)
+        if digest != expected_sha256:
+            raise ValueError("Subsystem guest QCOW2 does not match its checksum")
+        if os.name != "nt" and os.stat(image_path).st_mode & 0o222:
+            raise ValueError("Subsystem guest QCOW2 base must be read-only")
+    except (KeyError, OSError, json.JSONDecodeError, TypeError) as error:
+        raise ValueError(f"invalid Subsystem guest image files: {error}") from error
 
 
 def verify_image(image: str) -> None:
@@ -190,7 +254,6 @@ def verify_image(image: str) -> None:
             rootfs = Path(temporary)
             for image_path in sorted(image_paths):
                 copy_from_image(container, image_path, rootfs / image_path.lstrip("/"))
-            verify_subsystem_launchers(rootfs, require_enabled=False)
             count = verify_rootfs(rootfs, distro_path, component_root)
     finally:
         subprocess.run(
@@ -219,7 +282,6 @@ def main() -> None:
             raise RuntimeError("docker CLI is required to inspect the built image")
         verify_image(arguments.image)
     else:
-        verify_subsystem_launchers(arguments.rootfs)
         count = verify_rootfs(
             arguments.rootfs, arguments.distro, arguments.expected_rootfs
         )
