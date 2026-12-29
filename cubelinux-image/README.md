@@ -82,8 +82,8 @@ cubelinux/
   their Python modules and launchers are staged directly into the image. The
   Qt runtime is declared as an image package and no app compiler stage is used.
   The build stages and verifies the Subsystem guest QCOW2 selected by its
-  configured runtime tag before this
-  Containerfile copies the prepared root filesystem into the image.
+  configured unchunked bootc runtime tag before the Containerfile copies the
+  prepared root filesystem into the image.
   It also builds the installed KF6 KIO subpackages from the matching Fedora
   source RPM with the cubelinux kiosk
   launch policy patch in an intermediate stage, then installs those patched
@@ -138,11 +138,11 @@ component omission, safe destinations, distro `os-release` replacement, logo
 rasterization, and the Subsystem guest image metadata and checksum.
 These are fast unit tests that use temporary files.
 
-The GitHub image workflow builds the configured Subsystem runtime tag into a QCOW2,
-checks its source revision label, format, and architecture, and records its
-resolved OCI digest, source commit, disk SHA-256, disk sizes, and `cloud-init` and `systemd`
-package versions with the disk. The completed root filesystem
-verifier checks that guest disk before the BuildKit image build. The workflow
+The GitHub image workflow builds the configured unchunked Subsystem bootc tag
+into a QCOW2, checks its source revision label, format, and architecture, and
+records its resolved OCI digest, source commit, disk SHA-256, disk sizes, and
+`cloud-init` and `systemd` package versions with the disk. The completed root
+filesystem verifier checks that guest disk before the BuildKit image build. The workflow
 then rechunks the host image by
 RPM content before publishing the final OCI image to GHCR. For successful pushes and manual runs, a dependent
 job uses Fedora Image Builder to create a generic RAW disk image and converts

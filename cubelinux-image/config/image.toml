@@ -1,7 +1,7 @@
 base_image = "quay.io/fedora/fedora-bootc:44"
 
 [subsystem_runtime]
-image_ref = "ghcr.io/cubelinux/cubelinux-subsystem-runtime:feat-subsystem-bootc-qcow2"
+image_ref = "ghcr.io/cubelinux/cubelinux-subsystem-runtime:bootc-feat-subsystem-bootc-qcow2"
 architecture = "amd64"
 
 [distro.os_release]

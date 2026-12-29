@@ -83,8 +83,10 @@ inside the built guest image.
 
 ## Included guest image
 
-`cubelinux-image/config/image.toml` selects a runtime OCI tag. The main image
-workflow resolves the tag, records the resulting OCI digest and source commit,
+`cubelinux-image/config/image.toml` selects an unchunked `bootc-<ref>` runtime
+OCI tag. The runtime workflow publishes that alias from its original Buildx
+manifest before chunking the regular package-distribution tags. The main image
+workflow resolves the alias, records the resulting OCI digest and source commit,
 builds the runtime's bootable QCOW2 from that exact pulled image, verifies it,
 and stages it under `/usr/lib/cubelinux-subsystem/images/` before publishing
 the cubelinux image. The guest image is therefore present before the host is
